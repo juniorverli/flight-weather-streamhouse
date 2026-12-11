@@ -51,8 +51,7 @@ every new, unrun piece behind configuration.
 - [ ] `FWS_SINK=paimon-polaris` and `iceberg-polaris` with the Polaris profile: jobs reach RUNNING,
       DuckDB or Trino reads the tables through Polaris. Mark results here.
 - [ ] CI result on the PR, including the Flink SQL logic tests.
-- [ ] Retitle PR #1 to "WIP: flight-weather-streamhouse (sink switchable, awaiting table-format
-      benchmark)" once the code matches (title was changed now only if the push step succeeded).
+- [x] Retitle PR #1 (done).
 
 ---
 
