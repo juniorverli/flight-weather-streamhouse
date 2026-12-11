@@ -1,0 +1,158 @@
+# Streamhouse Open: Postgres -> Flink CDC -> Kafka -> Flink SQL -> Paimon (Iceberg metadata) on MinIO.
+# Demo credentials only. All ports are bound to 127.0.0.1.
+
+x-flink-env: &flink-env
+  JOB_MANAGER_RPC_ADDRESS: flink-jobmanager
+  TASK_MANAGER_NUMBER_OF_TASK_SLOTS: "4"
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres
+  MINIO_ROOT_USER: streamhouse
+  MINIO_ROOT_PASSWORD: streamhouse-secret
+  FLINK_PROPERTIES: |
+    rest.address: flink-jobmanager
+    rest.bind-address: 0.0.0.0
+    jobmanager.memory.process.size: 1280m
+    taskmanager.memory.process.size: 2304m
+    state.backend.type: hashmap
+    execution.checkpointing.dir: file:///flink-state/checkpoints
+    restart-strategy.type: exponential-delay
+
+x-flink-build: &flink-build
+  context: docker/flink
+  dockerfile: Dockerfile
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17.10-alpine
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
+    environment:
+      POSTGRES_DB: ops
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["127.0.0.1:${PG_PORT:-5432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ops"]
+      interval: 5s
+      retries: 20
+
+  kafka:
+    image: docker.io/apache/kafka:4.2.2
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx640m
+    volumes: [kafka-data:/var/lib/kafka/data]
+    ports: ["127.0.0.1:${KAFKA_EXTERNAL_PORT:-9094}:9094"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 5s
+      retries: 30
+
+  kafka-init:
+    image: docker.io/apache/kafka:4.2.2
+    depends_on:
+      kafka: {condition: service_healthy}
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        for t in ops.flights ops.bookings ops.booking_segments weather.observations; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic "$$t" --partitions 1 --replication-factor 1 --config cleanup.policy=compact
+        done
+
+  minio:
+    build: {context: docker/minio}
+    image: streamhouse-minio:local
+    environment:
+      MINIO_ROOT_USER: streamhouse
+      MINIO_ROOT_PASSWORD: streamhouse-secret
+    volumes: [minio-data:/data]
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live"]
+      interval: 5s
+      retries: 20
+
+  minio-init:
+    image: streamhouse-minio:local
+    depends_on:
+      minio: {condition: service_healthy}
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - mc alias set local http://minio:9000 streamhouse streamhouse-secret && mc mb --ignore-existing local/warehouse
+
+  flink-jobmanager:
+    build: *flink-build
+    image: streamhouse-flink:local
+    command: jobmanager
+    environment: *flink-env
+    volumes: [flink-state:/flink-state]
+    ports: ["127.0.0.1:${FLINK_UI_PORT:-8081}:8081"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/overview >/dev/null"]
+      interval: 5s
+      retries: 30
+
+  flink-taskmanager:
+    image: streamhouse-flink:local
+    command: taskmanager
+    depends_on:
+      flink-jobmanager: {condition: service_healthy}
+    environment: *flink-env
+    volumes: [flink-state:/flink-state]
+
+  # One-shot submitters. They exit once the job is running on the session cluster.
+  sql-ingest:
+    image: streamhouse-flink:local
+    depends_on:
+      flink-jobmanager: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    restart: "no"
+    environment: *flink-env
+    volumes:
+      - ./docker/flink/run-sql.sh:/opt/streamhouse/run-sql.sh:ro
+      - ./sql:/opt/streamhouse/sql:ro
+    command: ["/opt/streamhouse/run-sql.sh", "streamhouse-ingest-cdc", "/opt/streamhouse/sql/ingest.sql"]
+
+  sql-processing:
+    image: streamhouse-flink:local
+    depends_on:
+      flink-jobmanager: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully}
+    restart: "no"
+    environment: *flink-env
+    volumes:
+      - ./docker/flink/run-sql.sh:/opt/streamhouse/run-sql.sh:ro
+      - ./sql:/opt/streamhouse/sql:ro
+    command:
+      - /opt/streamhouse/run-sql.sh
+      - streamhouse-processing
+      - /opt/streamhouse/sql/processing/00_sources_sinks.sql
+      - /opt/streamhouse/sql/processing/10_views.sql
+      - /opt/streamhouse/sql/processing/20_insert.sql
+
+volumes:
+  pg-data:
+  kafka-data:
+  minio-data:
+  flink-state:
