@@ -9,9 +9,7 @@ import psycopg
 from .model import Booking, Change, Flight, NewBooking, NewFlight, UpdateFlight
 from .world import World
 
-FLIGHT_COLUMNS = (
-    "flight_id, flight_no, origin, destination, sched_dep, sched_arr, est_dep, est_arr, status, gate"
-)
+FLIGHT_COLUMNS = "flight_id, flight_no, origin, destination, sched_dep, sched_arr, est_dep, est_arr, status, gate"
 UPDATABLE = {"est_dep", "est_arr", "status", "gate"}
 
 
@@ -29,7 +27,9 @@ def load_world(conn: psycopg.Connection) -> World:
         cur.execute("SELECT booking_id, passenger_id, passenger_name, loyalty_tier FROM bookings")
         for bid, pid, name, tier in cur.fetchall():
             world.bookings[bid] = Booking(bid, pid, name, tier)
-        cur.execute("SELECT booking_id, flight_id FROM booking_segments ORDER BY booking_id, segment_no")
+        cur.execute(
+            "SELECT booking_id, flight_id FROM booking_segments ORDER BY booking_id, segment_no"
+        )
         for bid, fid in cur.fetchall():
             if bid in world.bookings:
                 world.bookings[bid].flight_ids.append(fid)

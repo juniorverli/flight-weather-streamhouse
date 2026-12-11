@@ -68,7 +68,11 @@ def make_flight(
 
 
 def generate_flights(
-    rng: random.Random, world: World, now: datetime, count: int, window_start_min: int,
+    rng: random.Random,
+    world: World,
+    now: datetime,
+    count: int,
+    window_start_min: int,
     window_end_min: int,
 ) -> list[Flight]:
     """`count` seed flights departing in the window, each followed by 0-2 onward flights from its
@@ -86,27 +90,29 @@ def generate_flights(
             onward_dest = rng.choice([i for i in iatas if i not in (first.destination, origin)])
             gap = rng.randint(MIN_SCHEDULED_CONNECTION_MIN, MAX_SCHEDULED_CONNECTION_MIN)
             onward = make_flight(
-                rng, number, first.destination, onward_dest, first.sched_arr + timedelta(minutes=gap)
+                rng,
+                number,
+                first.destination,
+                onward_dest,
+                first.sched_arr + timedelta(minutes=gap),
             )
             number += 1
             out.append(onward)
     return out
 
 
-def make_booking(
-    rng: random.Random, flights: list[Flight], first: Flight, serial: int
-) -> Booking:
+def make_booking(rng: random.Random, flights: list[Flight], first: Flight, serial: int) -> Booking:
     """Greedy itinerary: start on `first`, then keep connecting while a sellable onward flight
     exists (50-150 min scheduled connection, no return to the previous airport)."""
     legs = [first]
     while len(legs) < 3 and rng.random() < 0.75:
         last = legs[-1]
-        previous_airport = legs[-2].origin if len(legs) > 1 else last.origin
+        came_from = last.origin
         options = [
             f
             for f in flights
             if f.origin == last.destination
-            and f.destination not in (previous_airport, last.destination)
+            and f.destination not in (came_from, last.destination)
             and MIN_SCHEDULED_CONNECTION_MIN
             <= (f.sched_dep - last.sched_arr).total_seconds() / 60
             <= MAX_SCHEDULED_CONNECTION_MIN
@@ -128,8 +134,8 @@ def make_booking(
 def initial_changes(
     rng: random.Random, world: World, now: datetime, n_flights: int = 40, n_bookings: int = 400
 ) -> list[Change]:
-    """Changes that populate an empty database. Flights depart 20-420 minutes from `now`."""
-    flights = generate_flights(rng, world, now, n_flights, 20, 420)
+    """Changes that populate an empty database. Flights depart 40-420 minutes from `now`."""
+    flights = generate_flights(rng, world, now, n_flights, 40, 420)
     changes: list[Change] = [NewFlight(f) for f in flights]
     serial = world.next_passenger_serial()
     for i in range(n_bookings):

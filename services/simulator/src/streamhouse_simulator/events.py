@@ -21,7 +21,13 @@ from .model import (
 from .schedule import make_booking, random_gate
 from .world import World
 
-EVENT_WEIGHTS = {"delay": 40, "recover": 10, "gate_change": 25, "new_booking": 22, "cancellation": 3}
+EVENT_WEIGHTS = {
+    "delay": 40,
+    "recover": 10,
+    "gate_change": 25,
+    "new_booking": 22,
+    "cancellation": 3,
+}
 DELAY_CHOICES = (15, 20, 30, 45, 60, 90, 120)
 DELAY_WEIGHTS = (30, 20, 20, 12, 10, 5, 3)
 
@@ -92,13 +98,19 @@ def random_event(world: World, rng: random.Random, now: datetime) -> list[Change
             gate = random_gate(rng)
         return [UpdateFlight(f.flight_id, {"gate": gate})]
     if kind == "cancellation":
-        candidates = [f for f in ground if f.status in (SCHEDULED, DELAYED)
-                      and f.est_dep > now + timedelta(minutes=45)]
+        candidates = [
+            f
+            for f in ground
+            if f.status in (SCHEDULED, DELAYED) and f.est_dep > now + timedelta(minutes=45)
+        ]
         f = _pick(rng, candidates)
         return [cancel_flight(f)] if f else []
     # new_booking
-    sellable = [f for f in ground if f.status in (SCHEDULED, DELAYED)
-                and f.est_dep > now + timedelta(minutes=60)]
+    sellable = [
+        f
+        for f in ground
+        if f.status in (SCHEDULED, DELAYED) and f.est_dep > now + timedelta(minutes=60)
+    ]
     first = _pick(rng, sellable)
     if first is None:
         return []

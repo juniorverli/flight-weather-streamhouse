@@ -91,8 +91,12 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     for name in ("seed", "run"):
-        p = sub.add_parser(name, help="populate an empty database" if name == "seed" else
-                           "seed if empty, then keep generating events")
+        p = sub.add_parser(
+            name,
+            help="populate an empty database"
+            if name == "seed"
+            else "seed if empty, then keep generating events",
+        )
         p.add_argument("--flights", type=int, default=40, help="initial seed flights")
         p.add_argument("--bookings", type=int, default=400, help="initial bookings")
         if name == "run":
@@ -117,8 +121,11 @@ def main(argv: list[str] | None = None) -> None:
     else:
         world = db.load_world(conn)
         flight = _find_flight(world, args.flight)
-        change = (delay_flight(flight, args.minutes, _now()) if args.cmd == "delay"
-                  else cancel_flight(flight))
+        change = (
+            delay_flight(flight, args.minutes, _now())
+            if args.cmd == "delay"
+            else cancel_flight(flight)
+        )
         _commit(conn, world, [change])
         log.info("applied %s to %s", args.cmd, flight.flight_id)
 

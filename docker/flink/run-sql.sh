@@ -4,7 +4,7 @@
 #
 # usage: run-sql.sh <pipeline-name> <file.sql> [<file.sql> ...]
 #   The files are concatenated in the order given, ${VARS} are substituted from
-#   the environment (only the four listed below), and the result is run with
+#   the environment (only the five listed below), and the result is run with
 #   `sql-client.sh -f`.
 set -euo pipefail
 
@@ -20,7 +20,7 @@ if curl -fsS "$rest/jobs/overview" | tr '}' '\n' | grep -F "\"name\":\"$name\"" 
 fi
 
 script="$(mktemp --suffix=.sql)"
-cat "$@" | envsubst '${POSTGRES_USER} ${POSTGRES_PASSWORD} ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD}' > "$script"
+cat "$@" | envsubst '${POSTGRES_USER} ${POSTGRES_PASSWORD} ${S3_ENDPOINT} ${S3_ACCESS_KEY} ${S3_SECRET_KEY}' > "$script"
 
 echo "[run-sql] submitting '$name' from: $*"
 "$FLINK_HOME/bin/sql-client.sh" embedded -f "$script" | tee "$script.log"

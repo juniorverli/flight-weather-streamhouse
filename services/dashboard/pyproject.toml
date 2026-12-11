@@ -3,7 +3,10 @@ name = "streamhouse-dashboard"
 version = "0.1.0"
 description = "Read-only dashboard over the Paimon/Iceberg tables, queried with DuckDB."
 requires-python = ">=3.12"
-dependencies = ["duckdb>=1.4", "fastapi>=0.115", "uvicorn>=0.32"]
+# DuckDB 2.0's iceberg extension rejects field id 0, which Paimon assigns to the first column,
+# so it cannot read these tables. 1.5.x reads them. See README, "Design decisions".
+# pytz: DuckDB needs it to hand back TIMESTAMPTZ values to Python.
+dependencies = ["duckdb>=1.5,<2", "fastapi>=0.115", "pytz>=2024.1", "uvicorn>=0.32"]
 
 [project.scripts]
 streamhouse-dashboard = "streamhouse_dashboard.app:main"

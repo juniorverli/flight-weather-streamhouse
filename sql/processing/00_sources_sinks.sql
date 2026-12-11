@@ -1,4 +1,4 @@
--- Job 2: Kafka -> Flink SQL -> Paimon (with Iceberg metadata) on MinIO.
+-- Job 2: Kafka -> Flink SQL -> Paimon (with Iceberg metadata) on RustFS (S3).
 -- This fragment declares the Kafka source tables and the Paimon sink tables.
 -- The business logic is in 10_views.sql; 20_insert.sql wires views to sinks.
 -- ${VARS} are substituted from the environment by docker/flink/run-sql.sh.
@@ -89,9 +89,9 @@ CREATE TEMPORARY TABLE weather (
 CREATE CATALOG paimon WITH (
     'type' = 'paimon',
     'warehouse' = 's3://warehouse/paimon',
-    's3.endpoint' = 'http://minio:9000',
-    's3.access-key' = '${MINIO_ROOT_USER}',
-    's3.secret-key' = '${MINIO_ROOT_PASSWORD}',
+    's3.endpoint' = '${S3_ENDPOINT}',
+    's3.access-key' = '${S3_ACCESS_KEY}',
+    's3.secret-key' = '${S3_SECRET_KEY}',
     's3.path.style.access' = 'true'
 );
 

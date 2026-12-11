@@ -51,7 +51,9 @@ class World:
         return max(numbers, default=99) + 1
 
     def next_passenger_serial(self) -> int:
-        numbers = [int(b.passenger_id[1:]) for b in self.bookings.values() if b.passenger_id[1:].isdigit()]
+        numbers = [
+            int(b.passenger_id[1:]) for b in self.bookings.values() if b.passenger_id[1:].isdigit()
+        ]
         return max(numbers, default=0) + 1
 
     def prunable_flight_ids(self, now: datetime, keep_minutes: int) -> set[str]:

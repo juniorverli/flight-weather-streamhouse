@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streamhouse Open</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1c2430; --muted: #5d6877; --line: #dde1e7;
+    --high: #b42318; --high-bg: #fde8e6; --med: #9a5b00; --med-bg: #fff1d6;
+    --ok: #1a6b3c; --ok-bg: #e2f4e9; --accent: #1d4ed8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11151b; --panel: #1a2029; --text: #e6e9ee; --muted: #9aa5b4; --line: #2b3441;
+      --high: #ff8a80; --high-bg: #3b1d1b; --med: #ffc765; --med-bg: #3a2c10;
+      --ok: #7ad3a0; --ok-bg: #16301f; --accent: #8ab4ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;
+           margin-bottom: 18px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+          padding: 10px 12px; }
+  .tile b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--muted); font-size: 12px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+            padding: 14px; margin-bottom: 16px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; }
+  th, td { text-align: left; padding: 6px 7px; border-bottom: 1px solid var(--line);
+           white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+          font-weight: 600; }
+  .HIGH, .SEVERE, .CANCELLED { color: var(--high); background: var(--high-bg); }
+  .MEDIUM, .MODERATE, .DELAYED { color: var(--med); background: var(--med-bg); }
+  .LOW, .NONE, .SCHEDULED, .BOARDING { color: var(--ok); background: var(--ok-bg); }
+  .empty { color: var(--muted); padding: 8px 0; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  #status { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Streamhouse Open</h1>
+  <p class="sub">Flights affected by weather, and the passengers whose connections are at risk.
+     Read from Paimon tables through their Iceberg metadata. <span id="status">loading…</span></p>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section>
+    <h2>Flights at risk</h2>
+    <div id="flights"></div>
+    <p class="note">Pax = booked passengers; High / Med. = connections through this flight rated HIGH / MEDIUM. Not yet departed, and cancelled, delayed 30+ minutes, affected by weather at
+       origin or destination, or carrying passengers with a HIGH-risk connection.</p>
+  </section>
+
+  <section>
+    <h2>Passengers to rebook</h2>
+    <div id="passengers"></div>
+    <p class="note">Connections rated HIGH: a leg is cancelled, the expected connection is under
+       45 minutes, or severe weather and under 90 minutes. Gold and silver members first.</p>
+  </section>
+
+  <section>
+    <h2>Weather</h2>
+    <div id="weather"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const REFRESH_MS = 5000;
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+function chip(value) { return el("span", value, "chip " + String(value).replace(/[^A-Z]/g, "")); }
+function time(iso) { return iso ? iso.slice(11, 16) + "Z" : ""; }
+
+function table(columns, rows, emptyText) {
+  const host = el("div");
+  if (!rows.length) { host.append(el("div", emptyText, "empty")); return host; }
+  const t = el("table"), head = el("tr");
+  for (const c of columns) head.append(el("th", c.label, c.num ? "num" : ""));
+  t.append(head);
+  for (const row of rows) {
+    const tr = el("tr");
+    for (const c of columns) {
+      const td = el("td", undefined, c.num ? "num" : "");
+      const v = c.render ? c.render(row) : row[c.key];
+      td.append(v instanceof Node ? v : document.createTextNode(v ?? ""));
+      tr.append(td);
+    }
+    t.append(tr);
+  }
+  host.append(t);
+  return host;
+}
+
+function setBody(id, node) { document.getElementById(id).replaceChildren(node); }
+
+const hazard = (risk, list) => risk && risk !== "NONE" && risk !== "UNKNOWN"
+  ? (() => { const s = el("span"); s.append(chip(risk), " " + (list || "").replaceAll(",", ", ")); return s; })()
+  : "";
+
+async function get(path) {
+  const r = await fetch(path, { cache: "no-store" });
+  if (!r.ok) throw new Error(path + " " + r.status);
+  return r.json();
+}
+
+async function refresh() {
+  const status = document.getElementById("status");
+  try {
+    const [summary, flights, pax, wx] = await Promise.all([
+      get("/api/summary"), get("/api/flights-at-risk"),
+      get("/api/passengers-to-rebook"), get("/api/weather"),
+    ]);
+
+    const tiles = document.getElementById("tiles");
+    tiles.replaceChildren();
+    const defs = [["open_flights", "open flights"], ["flights_at_risk", "flights at risk"],
+                  ["connections_high", "HIGH connections"], ["passengers_to_rebook", "passengers to rebook"],
+                  ["connections_medium", "MEDIUM connections"]];
+    for (const [key, label] of defs) {
+      const tile = el("div", undefined, "tile");
+      tile.append(el("b", summary.ready ? summary[key] : "–"), el("span", label));
+      tiles.append(tile);
+    }
+
+    const pending = "No data yet. The Flink processing job writes the first snapshot after its first checkpoint.";
+    setBody("flights", table([
+      { label: "Flight", render: r => r.flight_no },
+      { label: "Route", render: r => r.origin + " → " + r.destination },
+      { label: "Status", render: r => chip(r.status) },
+      { label: "Est. dep", render: r => time(r.est_dep) },
+      { label: "Delay", num: true, render: r => r.dep_delay_min > 0 ? "+" + r.dep_delay_min + " min" : "" },
+      { label: "Origin wx", render: r => hazard(r.origin_wx_risk, r.origin_hazards) },
+      { label: "Destination wx", render: r => hazard(r.dest_wx_risk, r.dest_hazards) },
+      { label: "Pax", num: true, key: "pax_booked" },
+      { label: "High", num: true, key: "connections_high" },
+      { label: "Med.", num: true, key: "connections_medium" },
+    ], flights.rows, flights.ready ? "No flights at risk right now." : pending));
+
+    setBody("passengers", table([
+      { label: "Passenger", key: "passenger_name" },
+      { label: "Tier", key: "loyalty_tier" },
+      { label: "Booking", key: "booking_id" },
+      { label: "At", key: "connection_airport" },
+      { label: "Inbound", render: r => r.inbound_flight_no + " " + r.inbound_status.toLowerCase() },
+      { label: "Outbound", render: r => r.outbound_flight_no + " " + r.outbound_status.toLowerCase() },
+      { label: "Connection", num: true, render: r => r.expected_connection_min + " min (sched. " + r.scheduled_connection_min + ")" },
+      { label: "Why", render: r => (r.risk_reasons || "").replaceAll(",", ", ") },
+    ], pax.rows, pax.ready ? "Nobody needs rebooking right now." : pending));
+
+    setBody("weather", table([
+      { label: "Airport", render: r => r.iata + " (" + r.icao + ")" },
+      { label: "Risk", render: r => chip(r.weather_risk) },
+      { label: "Hazards", render: r => (r.hazards || "").replaceAll(",", ", ") },
+      { label: "Category", key: "flight_category" },
+      { label: "Visibility", num: true, render: r => r.visibility_m === null ? "" : r.visibility_m + " m" },
+      { label: "Wind", num: true, render: r => r.wind_kt + " kt" + (r.gust_kt ? " G" + r.gust_kt : "") },
+      { label: "Ceiling", num: true, render: r => r.ceiling_ft === null ? "" : r.ceiling_ft + " ft" },
+      { label: "Observed", render: r => time(r.obs_time) },
+      { label: "Source", key: "source" },
+    ], wx.rows, wx.ready ? "No observations." : "No weather yet. Start the weather poller (live or replay)."));
+
+    status.textContent = "updated " + new Date().toLocaleTimeString();
+  } catch (err) {
+    status.textContent = "error: " + err.message;
+  }
+}
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

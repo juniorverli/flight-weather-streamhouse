@@ -1,4 +1,4 @@
-# Streamhouse Open: Postgres -> Flink CDC -> Kafka -> Flink SQL -> Paimon (Iceberg metadata) on MinIO.
+# Streamhouse Open: Postgres -> Flink CDC -> Kafka -> Flink SQL -> Paimon (Iceberg metadata) on RustFS.
 # Demo credentials only. All ports are bound to 127.0.0.1.
 
 x-flink-env: &flink-env
@@ -6,8 +6,11 @@ x-flink-env: &flink-env
   TASK_MANAGER_NUMBER_OF_TASK_SLOTS: "4"
   POSTGRES_USER: postgres
   POSTGRES_PASSWORD: postgres
-  MINIO_ROOT_USER: streamhouse
-  MINIO_ROOT_PASSWORD: streamhouse-secret
+  # Object store used by the Paimon writer. Any S3-compatible endpoint works; override
+  # these (and the dashboard's, below) to point somewhere else.
+  S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-streamhouse}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-streamhouse-secret}
   FLINK_PROPERTIES: |
     rest.address: flink-jobmanager
     rest.bind-address: 0.0.0.0
@@ -75,29 +78,44 @@ services:
             --topic "$$t" --partitions 1 --replication-factor 1 --config cleanup.policy=compact
         done
 
-  minio:
-    build: {context: docker/minio}
-    image: streamhouse-minio:local
+  # S3-compatible object store. Apache-2.0, pinned to an exact release.
+  rustfs:
+    image: docker.io/rustfs/rustfs:1.0.7
     environment:
-      MINIO_ROOT_USER: streamhouse
-      MINIO_ROOT_PASSWORD: streamhouse-secret
-    volumes: [minio-data:/data]
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-streamhouse}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-streamhouse-secret}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+    volumes: [rustfs-data:/data]
     ports:
-      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
-      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${S3_PORT:-9000}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9001}:9001"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
       interval: 5s
-      retries: 20
+      timeout: 5s
+      retries: 30
+      start_period: 5s
 
-  minio-init:
-    image: streamhouse-minio:local
+  # Creates the warehouse bucket with a SigV4-signed PUT (curl is in the RustFS image), so
+  # no separate S3 client image is needed. 409 means the bucket already exists.
+  rustfs-init:
+    image: docker.io/rustfs/rustfs:1.0.7
     depends_on:
-      minio: {condition: service_healthy}
+      rustfs: {condition: service_healthy}
     restart: "no"
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-streamhouse}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-streamhouse-secret}
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - mc alias set local http://minio:9000 streamhouse streamhouse-secret && mc mb --ignore-existing local/warehouse
+      - |
+        code=$$(curl -sS -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" \
+                --user "$$S3_ACCESS_KEY:$$S3_SECRET_KEY" http://rustfs:9000/warehouse)
+        echo "create bucket 'warehouse': HTTP $$code"
+        [ "$$code" = 200 ] || [ "$$code" = 409 ]
 
   flink-jobmanager:
     build: *flink-build
@@ -138,7 +156,7 @@ services:
     depends_on:
       flink-jobmanager: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
-      minio-init: {condition: service_completed_successfully}
+      rustfs-init: {condition: service_completed_successfully}
     restart: "no"
     environment: *flink-env
     volumes:
@@ -151,8 +169,56 @@ services:
       - /opt/streamhouse/sql/processing/10_views.sql
       - /opt/streamhouse/sql/processing/20_insert.sql
 
+  simulator:
+    build: &python-build
+      context: .
+      dockerfile: docker/python/Dockerfile
+      args: {SERVICE: simulator}
+    image: streamhouse-simulator:local
+    command: ["streamhouse-sim", "run"]
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ops
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+
+  # WEATHER_MODE=live polls aviationweather.gov (one request per 10 minutes, cached).
+  # WEATHER_MODE=replay plays data/sample/metar_scenario.jsonl (synthetic storm) offline.
+  weather:
+    build:
+      <<: *python-build
+      args: {SERVICE: weather}
+    image: streamhouse-weather:local
+    command: ["streamhouse-weather"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      WEATHER_MODE: ${WEATHER_MODE:-live}
+      WEATHER_REPLAY_FILE: /app/data/sample/metar_scenario.jsonl
+      WEATHER_CACHE: /cache/metar.json
+    volumes: [weather-cache:/cache]
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      <<: *python-build
+      args: {SERVICE: dashboard}
+    image: streamhouse-dashboard:local
+    command: ["streamhouse-dashboard"]
+    environment:
+      S3_ENDPOINT: ${DASHBOARD_S3_ENDPOINT:-rustfs:9000}   # host:port, no scheme
+      S3_ACCESS_KEY: ${DASHBOARD_S3_ACCESS_KEY:-${S3_ACCESS_KEY:-streamhouse}}
+      S3_SECRET_KEY: ${DASHBOARD_S3_SECRET_KEY:-${S3_SECRET_KEY:-streamhouse-secret}}
+      WAREHOUSE: s3://warehouse/paimon/streamhouse.db
+    depends_on:
+      rustfs-init: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:${DASHBOARD_PORT:-8000}:8000"]
+    restart: unless-stopped
+
 volumes:
+  weather-cache:
   pg-data:
   kafka-data:
-  minio-data:
+  rustfs-data:
   flink-state:
