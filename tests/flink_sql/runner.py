@@ -26,8 +26,13 @@ FLINK_PROPERTIES = "\n".join(
     [
         "rest.address: localhost",
         "jobmanager.memory.process.size: 1024m",
-        "taskmanager.memory.process.size: 1280m",
+        "taskmanager.memory.process.size: 1728m",
         "taskmanager.numberOfTaskSlots: 2",
+        # The forecast joins add shuffles: the batch plan needs 512 network buffers, which the
+        # default fraction of a small TaskManager does not provide.
+        "taskmanager.memory.network.min: 128mb",
+        "taskmanager.memory.network.max: 128mb",
+        "parallelism.default: 1",
     ]
 )
 
