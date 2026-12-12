@@ -1,7 +1,7 @@
 [project]
-name = "streamhouse-open"
+name = "flight-weather-streamhouse"
 version = "0.1.0"
-description = "Workspace root for the Streamhouse Open Python services."
+description = "Workspace root for the flight-weather-streamhouse Python services."
 requires-python = ">=3.12"
 readme = "README.md"
 license = { text = "MIT" }
@@ -18,9 +18,9 @@ dev = [
 members = ["services/*"]
 
 [tool.uv.sources]
-streamhouse-simulator = { workspace = true }
-streamhouse-weather = { workspace = true }
-streamhouse-dashboard = { workspace = true }
+fws-simulator = { workspace = true }
+fws-weather = { workspace = true }
+fws-dashboard = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["services", "tests"]

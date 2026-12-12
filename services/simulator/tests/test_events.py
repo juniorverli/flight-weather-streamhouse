@@ -1,16 +1,16 @@
 import random
 from datetime import UTC, datetime, timedelta
 
-from streamhouse_simulator.events import (
+from fws_simulator.events import (
     cancel_flight,
     delay_flight,
     derive_status,
     progress_statuses,
     random_event,
 )
-from streamhouse_simulator.model import NewBooking, UpdateFlight
-from streamhouse_simulator.schedule import initial_changes
-from streamhouse_simulator.world import World
+from fws_simulator.model import NewBooking, UpdateFlight
+from fws_simulator.schedule import initial_changes
+from fws_simulator.world import World
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 

@@ -3,7 +3,7 @@
 -- the WAL, and writes each table to a compacted Kafka topic keyed by primary key.
 -- ${VARS} are substituted from the environment by docker/flink/run-sql.sh.
 
-SET 'pipeline.name' = 'streamhouse-ingest-cdc';
+SET 'pipeline.name' = 'fws-ingest-cdc';
 SET 'execution.checkpointing.interval' = '10s';
 SET 'table.local-time-zone' = 'UTC';
 

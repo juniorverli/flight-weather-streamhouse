@@ -1,4 +1,4 @@
-"""`streamhouse-weather run --mode live|replay`."""
+"""`fws-weather run --mode live|replay`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .metar import Observation, parse_records
 from .producer import TOPIC, publish, retime
 from .sources import MIN_POLL_SECONDS, FetchError, LiveSource, ReplaySource
 
-log = logging.getLogger("streamhouse.weather")
+log = logging.getLogger("fws.weather")
 
 
 def new_observations(
@@ -44,7 +44,7 @@ def run_once(source, producer, mode: str, last_seen: dict[str, datetime]) -> int
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="streamhouse-weather", description=__doc__)
+    parser = argparse.ArgumentParser(prog="fws-weather", description=__doc__)
     parser.add_argument(
         "--mode", choices=("live", "replay"), default=os.environ.get("WEATHER_MODE", "live")
     )
@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--cache",
         type=Path,
-        default=Path(os.environ.get("WEATHER_CACHE", "/tmp/streamhouse-metar-cache.json")),
+        default=Path(os.environ.get("WEATHER_CACHE", "/tmp/fws-metar-cache.json")),
     )
     parser.add_argument("--once", action="store_true", help="poll once and exit")
     args = parser.parse_args(argv)
@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> None:
 
     from confluent_kafka import Producer  # imported late so unit tests don't need librdkafka
 
-    producer = Producer({"bootstrap.servers": args.bootstrap, "client.id": "streamhouse-weather"})
+    producer = Producer({"bootstrap.servers": args.bootstrap, "client.id": "fws-weather"})
     adapter = _ProducerAdapter(producer)
     last_seen: dict[str, datetime] = {}
     log.info("weather poller: mode=%s interval=%.0fs topic=%s", args.mode, interval, TOPIC)

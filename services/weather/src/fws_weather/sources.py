@@ -12,12 +12,12 @@ import httpx
 
 from .stations import STATIONS
 
-log = logging.getLogger("streamhouse.weather")
+log = logging.getLogger("fws.weather")
 
 API_URL = "https://aviationweather.gov/api/data/metar"
 # The API asks for a custom user agent and at most 100 requests per minute. We make one request
 # per poll for all stations, and never more often than MIN_POLL_SECONDS.
-USER_AGENT = "streamhouse-open/0.1 (demo; https://github.com/juniorverli/streamhouse-open)"
+USER_AGENT = "flight-weather-streamhouse/0.1 (demo; https://github.com/juniorverli/flight-weather-streamhouse)"
 MIN_POLL_SECONDS = 60
 
 

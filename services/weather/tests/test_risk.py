@@ -3,9 +3,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
-from streamhouse_weather.metar import Observation, parse_records
-from streamhouse_weather.risk import MODERATE, NONE, SEVERE, classify, hazards
-from streamhouse_weather.sources import load_frames
+from fws_weather.metar import Observation, parse_records
+from fws_weather.risk import MODERATE, NONE, SEVERE, classify, hazards
+from fws_weather.sources import load_frames
 
 CALM = Observation(
     iata="FRA", icao="EDDF", obs_time=datetime(2026, 12, 11, 12, tzinfo=UTC), visibility_m=9999,

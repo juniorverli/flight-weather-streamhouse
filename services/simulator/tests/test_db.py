@@ -4,11 +4,11 @@ import random
 from datetime import UTC, datetime
 
 import pytest
-from streamhouse_simulator import db
-from streamhouse_simulator.cli import tick
-from streamhouse_simulator.model import UpdateFlight
-from streamhouse_simulator.schedule import initial_changes
-from streamhouse_simulator.world import World
+from fws_simulator import db
+from fws_simulator.cli import tick
+from fws_simulator.model import UpdateFlight
+from fws_simulator.schedule import initial_changes
+from fws_simulator.world import World
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 

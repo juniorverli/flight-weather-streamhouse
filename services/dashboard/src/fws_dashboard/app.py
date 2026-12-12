@@ -22,7 +22,7 @@ def _jsonable(value):
 
 
 def create_app(lake: Lake | None = None) -> FastAPI:
-    app = FastAPI(title="Streamhouse Open dashboard", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Flight weather streamhouse dashboard", docs_url=None, redoc_url=None)
     state: dict[str, Lake | None] = {"lake": lake}
 
     def get_lake() -> Lake:
@@ -71,7 +71,7 @@ def create_app(lake: Lake | None = None) -> FastAPI:
 
 def main() -> None:
     uvicorn.run(
-        "streamhouse_dashboard.app:create_app",
+        "fws_dashboard.app:create_app",
         factory=True,
         host=os.environ.get("HOST", "0.0.0.0"),
         port=int(os.environ.get("PORT", "8000")),

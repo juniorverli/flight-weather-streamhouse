@@ -1,4 +1,4 @@
-# Streamhouse Open
+# flight-weather-streamhouse
 
 Work in progress: a run-on-a-laptop streamhouse for flights affected by weather.
 Postgres changes are captured by Flink CDC into Kafka, Flink SQL joins them with METAR weather

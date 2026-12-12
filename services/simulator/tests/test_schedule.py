@@ -1,15 +1,15 @@
 import random
 from datetime import UTC, datetime, timedelta
 
-from streamhouse_simulator.model import AIRPORT_BY_IATA, NewBooking, NewFlight
-from streamhouse_simulator.schedule import (
+from fws_simulator.model import AIRPORT_BY_IATA, NewBooking, NewFlight
+from fws_simulator.schedule import (
     MAX_SCHEDULED_CONNECTION_MIN,
     MIN_SCHEDULED_CONNECTION_MIN,
     block_minutes,
     initial_changes,
     top_up_changes,
 )
-from streamhouse_simulator.world import World
+from fws_simulator.world import World
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 

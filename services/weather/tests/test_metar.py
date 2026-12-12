@@ -1,5 +1,5 @@
 import pytest
-from streamhouse_weather.metar import (
+from fws_weather.metar import (
     MetarError,
     ceiling_ft,
     flight_category,

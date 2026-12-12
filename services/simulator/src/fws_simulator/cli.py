@@ -1,4 +1,4 @@
-"""Command line entry point: `streamhouse-sim seed|run|delay|cancel`."""
+"""Command line entry point: `fws-sim seed|run|delay|cancel`."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .model import Change
 from .schedule import initial_changes, top_up_changes
 from .world import World
 
-log = logging.getLogger("streamhouse.sim")
+log = logging.getLogger("fws.sim")
 DEFAULT_URL = "postgresql://postgres:postgres@localhost:5432/ops"
 
 
@@ -85,7 +85,7 @@ def _find_flight(world: World, ident: str):
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="streamhouse-sim", description=__doc__)
+    parser = argparse.ArgumentParser(prog="fws-sim", description=__doc__)
     parser.add_argument("--database-url", default=os.environ.get("DATABASE_URL", DEFAULT_URL))
     parser.add_argument("--seed", type=int, default=None, help="random seed (default: random)")
     sub = parser.add_subparsers(dest="cmd", required=True)

@@ -9,5 +9,5 @@
 Use them with the poller's replay mode, which never touches the network:
 
 ```
-streamhouse-weather --mode replay --file data/sample/metar_scenario.jsonl --interval 10
+fws-weather --mode replay --file data/sample/metar_scenario.jsonl --interval 10
 ```

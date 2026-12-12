@@ -4,8 +4,8 @@ tables (same columns, same types), and exercises the HTTP endpoints."""
 import duckdb
 import pytest
 from fastapi.testclient import TestClient
-from streamhouse_dashboard.app import create_app
-from streamhouse_dashboard.lake import Lake, TableNotReady, iceberg_scan_for
+from fws_dashboard.app import create_app
+from fws_dashboard.lake import Lake, TableNotReady, iceberg_scan_for
 
 TS = "TIMESTAMPTZ"
 

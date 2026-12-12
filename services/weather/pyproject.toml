@@ -1,16 +1,16 @@
 [project]
-name = "streamhouse-weather"
+name = "fws-weather"
 version = "0.1.0"
 description = "Polls aviationweather.gov METARs (or replays a recording) into a Kafka topic."
 requires-python = ">=3.12"
 dependencies = ["confluent-kafka>=2.6", "httpx>=0.27"]
 
 [project.scripts]
-streamhouse-weather = "streamhouse_weather.cli:main"
+fws-weather = "fws_weather.cli:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/streamhouse_weather"]
+packages = ["src/fws_weather"]

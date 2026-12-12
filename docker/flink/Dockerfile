@@ -21,5 +21,5 @@ RUN set -eux; \
     fetch "$MAVEN/org/apache/flink/flink-sql-connector-postgres-cdc/$POSTGRES_CDC_VERSION/flink-sql-connector-postgres-cdc-$POSTGRES_CDC_VERSION.jar"; \
     fetch "$MAVEN/org/apache/hadoop/hadoop-client-api/$HADOOP_VERSION/hadoop-client-api-$HADOOP_VERSION.jar"; \
     fetch "$MAVEN/org/apache/hadoop/hadoop-client-runtime/$HADOOP_VERSION/hadoop-client-runtime-$HADOOP_VERSION.jar"; \
-    mkdir -p /flink-state /opt/streamhouse && chown -R flink:flink /flink-state /opt/streamhouse /opt/flink/lib
+    mkdir -p /flink-state /opt/fws && chown -R flink:flink /flink-state /opt/fws /opt/flink/lib
 USER flink

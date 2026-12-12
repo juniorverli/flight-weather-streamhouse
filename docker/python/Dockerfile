@@ -14,13 +14,13 @@ COPY pyproject.toml uv.lock .python-version README.md ./
 COPY services/simulator/pyproject.toml services/simulator/pyproject.toml
 COPY services/weather/pyproject.toml services/weather/pyproject.toml
 COPY services/dashboard/pyproject.toml services/dashboard/pyproject.toml
-RUN mkdir -p services/simulator/src/streamhouse_simulator services/weather/src/streamhouse_weather \
-             services/dashboard/src/streamhouse_dashboard \
- && uv sync --frozen --no-dev --no-install-workspace --package "streamhouse-${SERVICE}"
+RUN mkdir -p services/simulator/src/fws_simulator services/weather/src/fws_weather \
+             services/dashboard/src/fws_dashboard \
+ && uv sync --frozen --no-dev --no-install-workspace --package "fws-${SERVICE}"
 
 COPY services services
 COPY data data
-RUN uv sync --frozen --no-dev --package "streamhouse-${SERVICE}"
+RUN uv sync --frozen --no-dev --package "fws-${SERVICE}"
 
 RUN useradd --create-home app && mkdir /cache && chown app /cache
 USER app

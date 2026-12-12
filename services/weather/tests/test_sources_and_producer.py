@@ -5,10 +5,10 @@ from pathlib import Path
 
 import httpx
 import pytest
-from streamhouse_weather.cli import new_observations, run_once
-from streamhouse_weather.metar import parse_records
-from streamhouse_weather.producer import TOPIC, publish, to_message
-from streamhouse_weather.sources import (
+from fws_weather.cli import new_observations, run_once
+from fws_weather.metar import parse_records
+from fws_weather.producer import TOPIC, publish, to_message
+from fws_weather.sources import (
     MIN_POLL_SECONDS,
     USER_AGENT,
     FetchError,
@@ -116,7 +116,7 @@ def test_live_request_is_polite(tmp_path, recorded):
     assert set(seen["url"].params["ids"].split(",")) == {
         "EGLL", "EHAM", "EDDF", "LFPG", "LEMD", "LSZH", "EKCH", "LIRF"
     }  # fmt: skip
-    assert "streamhouse-open" in seen["ua"]
+    assert "flight-weather-streamhouse" in seen["ua"]
 
 
 def test_cache_prevents_a_second_request(tmp_path, recorded):

@@ -3,7 +3,7 @@
 -- The business logic is in 10_views.sql; 20_insert.sql wires views to sinks.
 -- ${VARS} are substituted from the environment by docker/flink/run-sql.sh.
 
-SET 'pipeline.name' = 'streamhouse-processing';
+SET 'pipeline.name' = 'fws-processing';
 SET 'execution.checkpointing.interval' = '10s';
 SET 'table.local-time-zone' = 'UTC';
 -- Paimon merges by primary key itself and refuses Flink's sink materializer.
@@ -28,7 +28,7 @@ CREATE TEMPORARY TABLE flights (
 ) WITH (
     'connector' = 'upsert-kafka', 'topic' = 'ops.flights',
     'properties.bootstrap.servers' = 'kafka:9092',
-    'properties.group.id' = 'streamhouse-processing',
+    'properties.group.id' = 'fws-processing',
     'key.format' = 'json', 'value.format' = 'json',
     'value.json.timestamp-format.standard' = 'ISO-8601'
 );
@@ -43,7 +43,7 @@ CREATE TEMPORARY TABLE bookings (
 ) WITH (
     'connector' = 'upsert-kafka', 'topic' = 'ops.bookings',
     'properties.bootstrap.servers' = 'kafka:9092',
-    'properties.group.id' = 'streamhouse-processing',
+    'properties.group.id' = 'fws-processing',
     'key.format' = 'json', 'value.format' = 'json',
     'value.json.timestamp-format.standard' = 'ISO-8601'
 );
@@ -56,7 +56,7 @@ CREATE TEMPORARY TABLE booking_segments (
 ) WITH (
     'connector' = 'upsert-kafka', 'topic' = 'ops.booking_segments',
     'properties.bootstrap.servers' = 'kafka:9092',
-    'properties.group.id' = 'streamhouse-processing',
+    'properties.group.id' = 'fws-processing',
     'key.format' = 'json', 'value.format' = 'json'
 );
 
@@ -79,7 +79,7 @@ CREATE TEMPORARY TABLE weather (
 ) WITH (
     'connector' = 'upsert-kafka', 'topic' = 'weather.observations',
     'properties.bootstrap.servers' = 'kafka:9092',
-    'properties.group.id' = 'streamhouse-processing',
+    'properties.group.id' = 'fws-processing',
     'key.format' = 'json', 'value.format' = 'json',
     'value.json.timestamp-format.standard' = 'ISO-8601'
 );

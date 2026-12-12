@@ -1,5 +1,7 @@
-# Streamhouse Open: Postgres -> Flink CDC -> Kafka -> Flink SQL -> Paimon (Iceberg metadata) on RustFS.
+# flight-weather-streamhouse: Postgres -> Flink CDC -> Kafka -> Flink SQL -> Paimon (Iceberg metadata) on RustFS.
 # Demo credentials only. All ports are bound to 127.0.0.1.
+
+name: flight-weather-streamhouse
 
 x-flink-env: &flink-env
   JOB_MANAGER_RPC_ADDRESS: flink-jobmanager
@@ -9,8 +11,8 @@ x-flink-env: &flink-env
   # Object store used by the Paimon writer. Any S3-compatible endpoint works; override
   # these (and the dashboard's, below) to point somewhere else.
   S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
-  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-streamhouse}
-  S3_SECRET_KEY: ${S3_SECRET_KEY:-streamhouse-secret}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-fws-local-access}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-fws-local-secret-0001}
   FLINK_PROPERTIES: |
     rest.address: flink-jobmanager
     rest.bind-address: 0.0.0.0
@@ -82,8 +84,8 @@ services:
   rustfs:
     image: docker.io/rustfs/rustfs:1.0.7
     environment:
-      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-streamhouse}
-      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-streamhouse-secret}
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-fws-local-access}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-fws-local-secret-0001}
       RUSTFS_VOLUMES: /data
       RUSTFS_ADDRESS: 0.0.0.0:9000
       RUSTFS_CONSOLE_ENABLE: "true"
@@ -107,8 +109,8 @@ services:
       rustfs: {condition: service_healthy}
     restart: "no"
     environment:
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-streamhouse}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:-streamhouse-secret}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-fws-local-access}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-fws-local-secret-0001}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -119,7 +121,7 @@ services:
 
   flink-jobmanager:
     build: *flink-build
-    image: streamhouse-flink:local
+    image: fws-flink:local
     command: jobmanager
     environment: *flink-env
     volumes: [flink-state:/flink-state]
@@ -130,7 +132,7 @@ services:
       retries: 30
 
   flink-taskmanager:
-    image: streamhouse-flink:local
+    image: fws-flink:local
     command: taskmanager
     depends_on:
       flink-jobmanager: {condition: service_healthy}
@@ -139,7 +141,7 @@ services:
 
   # One-shot submitters. They exit once the job is running on the session cluster.
   sql-ingest:
-    image: streamhouse-flink:local
+    image: fws-flink:local
     depends_on:
       flink-jobmanager: {condition: service_healthy}
       postgres: {condition: service_healthy}
@@ -147,12 +149,12 @@ services:
     restart: "no"
     environment: *flink-env
     volumes:
-      - ./docker/flink/run-sql.sh:/opt/streamhouse/run-sql.sh:ro
-      - ./sql:/opt/streamhouse/sql:ro
-    command: ["/opt/streamhouse/run-sql.sh", "streamhouse-ingest-cdc", "/opt/streamhouse/sql/ingest.sql"]
+      - ./docker/flink/run-sql.sh:/opt/fws/run-sql.sh:ro
+      - ./sql:/opt/fws/sql:ro
+    command: ["/opt/fws/run-sql.sh", "fws-ingest-cdc", "/opt/fws/sql/ingest.sql"]
 
   sql-processing:
-    image: streamhouse-flink:local
+    image: fws-flink:local
     depends_on:
       flink-jobmanager: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
@@ -160,22 +162,22 @@ services:
     restart: "no"
     environment: *flink-env
     volumes:
-      - ./docker/flink/run-sql.sh:/opt/streamhouse/run-sql.sh:ro
-      - ./sql:/opt/streamhouse/sql:ro
+      - ./docker/flink/run-sql.sh:/opt/fws/run-sql.sh:ro
+      - ./sql:/opt/fws/sql:ro
     command:
-      - /opt/streamhouse/run-sql.sh
-      - streamhouse-processing
-      - /opt/streamhouse/sql/processing/00_sources_sinks.sql
-      - /opt/streamhouse/sql/processing/10_views.sql
-      - /opt/streamhouse/sql/processing/20_insert.sql
+      - /opt/fws/run-sql.sh
+      - fws-processing
+      - /opt/fws/sql/processing/00_sources_sinks.sql
+      - /opt/fws/sql/processing/10_views.sql
+      - /opt/fws/sql/processing/20_insert.sql
 
   simulator:
     build: &python-build
       context: .
       dockerfile: docker/python/Dockerfile
       args: {SERVICE: simulator}
-    image: streamhouse-simulator:local
-    command: ["streamhouse-sim", "run"]
+    image: fws-simulator:local
+    command: ["fws-sim", "run"]
     environment:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ops
     depends_on:
@@ -188,8 +190,8 @@ services:
     build:
       <<: *python-build
       args: {SERVICE: weather}
-    image: streamhouse-weather:local
-    command: ["streamhouse-weather"]
+    image: fws-weather:local
+    command: ["fws-weather"]
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       WEATHER_MODE: ${WEATHER_MODE:-live}
@@ -204,12 +206,12 @@ services:
     build:
       <<: *python-build
       args: {SERVICE: dashboard}
-    image: streamhouse-dashboard:local
-    command: ["streamhouse-dashboard"]
+    image: fws-dashboard:local
+    command: ["fws-dashboard"]
     environment:
       S3_ENDPOINT: ${DASHBOARD_S3_ENDPOINT:-rustfs:9000}   # host:port, no scheme
-      S3_ACCESS_KEY: ${DASHBOARD_S3_ACCESS_KEY:-${S3_ACCESS_KEY:-streamhouse}}
-      S3_SECRET_KEY: ${DASHBOARD_S3_SECRET_KEY:-${S3_SECRET_KEY:-streamhouse-secret}}
+      S3_ACCESS_KEY: ${DASHBOARD_S3_ACCESS_KEY:-${S3_ACCESS_KEY:-fws-local-access}}
+      S3_SECRET_KEY: ${DASHBOARD_S3_SECRET_KEY:-${S3_SECRET_KEY:-fws-local-secret-0001}}
       WAREHOUSE: s3://warehouse/paimon/streamhouse.db
     depends_on:
       rustfs-init: {condition: service_completed_successfully}

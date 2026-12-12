@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import duckdb
 
-log = logging.getLogger("streamhouse.dashboard")
+log = logging.getLogger("fws.dashboard")
 
 # ---- queries ---------------------------------------------------------------------------------
 # {flight_state}, {flight_impact}, ... are replaced with a table expression, e.g.
@@ -70,8 +70,8 @@ TABLES = ("flight_state", "flight_impact", "connection_risk", "weather_latest")
 @dataclass(frozen=True)
 class S3Config:
     endpoint: str = "rustfs:9000"
-    access_key: str = "streamhouse"
-    secret_key: str = "streamhouse-secret"
+    access_key: str = "fws-local-access"
+    secret_key: str = "fws-local-secret-0001"
     use_ssl: bool = False
     url_style: str = "path"
 
