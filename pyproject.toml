@@ -1,0 +1,40 @@
+[project]
+name = "flight-weather-streamhouse"
+version = "0.1.0"
+description = "Workspace root for the flight-weather-streamhouse Python services."
+requires-python = ">=3.12"
+readme = "README.md"
+license = { text = "MIT" }
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "httpx>=0.27",
+]
+
+[tool.uv.workspace]
+members = ["services/*"]
+
+[tool.uv.sources]
+fws-simulator = { workspace = true }
+fws-weather = { workspace = true }
+fws-dashboard = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["services", "tests"]
+addopts = "-ra"
+markers = [
+    "flink: runs Flink SQL in a container (needs docker or podman, skipped otherwise)",
+    "integration: needs `docker compose up` to be running (skipped otherwise)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]  # the formatter wraps code; long SQL strings and comments are fine
