@@ -1,3 +1,39 @@
+# Load profile: started and paused on 2026-12-13
+
+The owner paused the streaming project until the direction is reviewed. The load profile (task:
+named load profiles, a measurable pipeline under load, a ramped `load-test` command, fixes for
+what does not survive volume) was **started and stopped early**. Nothing about it has been run
+against Postgres, Kafka, Flink or any container, and none of it is wired into the CLI, compose
+or the README, so the default (`demo`) behaviour is unchanged.
+
+**What exists** (all in `services/simulator`, pure Python, unit-tested only where listed):
+
+- `profiles.py`: `FWS_LOAD_PROFILE=demo|load` and `LoadConfig` (`FWS_LOAD_*` variables: seed,
+  rate, flights, horizon, passengers, bookings, batch size, canaries, pinned storm airports).
+- `pacing.py`: `Pacer` (token bucket, counts dropped credit when the writer falls behind) and
+  `RateMeter` (changes and rows per second).
+- `loadgen.py`: `LoadGenerator`, deterministic from the seed: hub weights, time-of-day curve,
+  storm episodes per airport and day (more and longer delays, cancellations), knock-on delays,
+  a passenger base with a heavy tail, itineraries chained through hubs, canary flights.
+- `db.py` additions: `write_batch` (one transaction, `executemany`), `prune_batch`,
+  `load_flights`, `next_booking_serial`, `counts`, `delete_all` (DELETE, not TRUNCATE, so deletes
+  reach CDC), `set_synchronous_commit`. Not called by anything yet and not run against Postgres.
+- `tests/test_loadgen.py`: determinism, tick size, pacer, rate meter, config validation.
+  CI-relevant checks pass locally: `ruff check .` and `SKIP_FLINK_TESTS=1 pytest` (the Flink SQL
+  logic tests need docker and were not run here).
+
+**What does not exist yet:** the runner that paces and writes (`run_step`, seeding, canary
+commits), the `fws-sim run --profile load` wiring, the `fws-load-test` package (probes for
+Postgres WAL and slots, Kafka lag, Flink checkpoints and backpressure, lake file counts, canary
+end-to-end lag, report maths, CSV and Markdown report, stop rule), tests for the distributions
+and the report maths, the dashboard's bounded time windows and result cache, the Paimon bucket
+and compaction knobs, Postgres WAL settings and compose memory limits, and the README section.
+The design notes behind these are in the history of this task; the first run on the machine must
+still be treated as unmeasured. Any sustained rate it eventually reports is a measured property
+of the machine it ran on, not a capacity claim.
+
+---
+
 # Status: all seven tasks written, nothing new run end to end
 
 Branch `zander`, draft PR #1 on `juniorverli/flight-weather-streamhouse` ("WIP: flight-weather-streamhouse
