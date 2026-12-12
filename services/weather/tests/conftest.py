@@ -15,3 +15,13 @@ def recorded() -> list[dict]:
 @pytest.fixture(scope="session")
 def scenario_path() -> Path:
     return SAMPLE / "metar_scenario.jsonl"
+
+
+@pytest.fixture(scope="session")
+def recorded_taf() -> list[dict]:
+    return json.loads((SAMPLE / "taf_recorded.json").read_text())
+
+
+@pytest.fixture(scope="session")
+def taf_scenario_path() -> Path:
+    return SAMPLE / "taf_scenario.json"

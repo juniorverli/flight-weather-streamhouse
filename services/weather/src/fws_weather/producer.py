@@ -1,4 +1,6 @@
-"""Turn observations into Kafka messages. Topic: weather.observations, key {"iata": ...}."""
+"""Turn observations and forecasts into Kafka messages. Key {"iata": ...} on both topics:
+weather.observations (one record per airport, latest METAR) and weather.forecasts (one record per
+airport, latest TAF with all its periods)."""
 
 from __future__ import annotations
 
@@ -7,10 +9,12 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Protocol
 
+from . import taf
 from .metar import Observation
 from .risk import classify
 
 TOPIC = "weather.observations"
+FORECAST_TOPIC = "weather.forecasts"
 
 
 class KafkaProducerLike(Protocol):
@@ -57,3 +61,53 @@ def publish(
         producer.produce(topic, json.dumps(key).encode(), json.dumps(value).encode())
     producer.flush(10)
     return len(observations)
+
+
+def to_forecast_message(forecast: taf.Forecast, source: str) -> tuple[dict, dict]:
+    """(key, value) matching the Flink `forecast` table in sql/processing/00_sources.sql."""
+    worst, codes = taf.classify(forecast)
+    periods = []
+    for p in forecast.periods:
+        level, found = taf.classify_period(p)
+        periods.append(
+            {
+                "valid_from": _iso(p.valid_from),
+                "valid_to": _iso(p.valid_to),
+                "change_type": p.change,
+                "probability": p.probability,
+                "visibility_m": p.visibility_m,
+                "wind_kt": p.wind_kt,
+                "gust_kt": p.gust_kt,
+                "ceiling_ft": p.ceiling_ft,
+                "wx": p.wx,
+                "risk": level,
+                "hazards": ",".join(found),
+            }
+        )
+    key = {"iata": forecast.iata}
+    value = {
+        "iata": forecast.iata,
+        "icao": forecast.icao,
+        "issue_time": _iso(forecast.issue_time),
+        "valid_from": _iso(forecast.valid_from),
+        "valid_to": _iso(forecast.valid_to),
+        "max_risk": worst,
+        "max_hazards": ",".join(codes),
+        "raw_taf": forecast.raw_taf,
+        "source": source,
+        "periods": periods,
+    }
+    return key, value
+
+
+def publish_forecasts(
+    producer: KafkaProducerLike,
+    forecasts: list[taf.Forecast],
+    source: str,
+    topic: str = FORECAST_TOPIC,
+) -> int:
+    for forecast in forecasts:
+        key, value = to_forecast_message(forecast, source)
+        producer.produce(topic, json.dumps(key).encode(), json.dumps(value).encode())
+    producer.flush(10)
+    return len(forecasts)

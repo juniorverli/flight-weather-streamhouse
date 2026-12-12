@@ -5,20 +5,30 @@ import re
 import pytest
 
 from tests.conftest import ROOT
-from tests.sqlparse import create_table_columns, select_list_names, statements, strip_comments
+from tests.sqlparse import (
+    create_table_columns,
+    select_list_names,
+    split_top_level,
+    statements,
+    strip_comments,
+)
 
 SQL = ROOT / "sql"
-PROCESSING = [
-    SQL / "processing" / n for n in ("00_sources_sinks.sql", "10_views.sql", "20_insert.sql")
-]
-ALL_FILES = [SQL / "ingest.sql", *PROCESSING]
+SOURCES = SQL / "processing" / "00_sources.sql"
+SINKS = {p.stem: p for p in sorted((SQL / "processing" / "sinks").glob("*.sql"))}
+DEFAULT_SINK = "paimon-table-location"
+PROCESSING = [SOURCES, SQL / "processing" / "10_views.sql", SQL / "processing" / "20_insert.sql"]
+ALL_FILES = [SQL / "ingest.sql", *PROCESSING, *SINKS.values()]
 ALLOWED_VARS = {
     "POSTGRES_USER",
     "POSTGRES_PASSWORD",
     "S3_ENDPOINT",
     "S3_ACCESS_KEY",
     "S3_SECRET_KEY",
+    "POLARIS_CLIENT_ID",
+    "POLARIS_CLIENT_SECRET",
 }
+SINK_TABLES = {"weather_latest", "forecast_latest", "flight_state", "connection_risk", "flight_impact"}
 KNOWN_START = ("SET", "CREATE", "INSERT", "EXECUTE")
 
 
@@ -82,53 +92,129 @@ def test_ingest_columns_match_the_postgres_schema():
         assert create_table_columns(tables[f"pg_{name}"]) == create_table_columns(init[name]), name
 
 
-def test_every_insert_selects_the_sink_columns_in_order():
-    sinks = create_tables((SQL / "processing/00_sources_sinks.sql").read_text())
-    insert_sql = (SQL / "processing/20_insert.sql").read_text()
-    inserts = re.findall(r"INSERT INTO ([\w.]+)\s+(SELECT .*?);", insert_sql, re.S)
-    assert {t for t, _ in inserts} == {n for n in sinks if n.startswith("paimon.")}
+def source_names():
+    """Tables and views declared by 00_sources.sql: what 10_views.sql is allowed to read."""
+    text = SOURCES.read_text()
+    return set(create_tables(text)) | set(re.findall(r"CREATE TEMPORARY VIEW (\w+)", text))
+
+
+def test_there_are_exactly_the_three_documented_sinks():
+    assert set(SINKS) == {"paimon-table-location", "paimon-polaris", "iceberg-polaris"}
+
+
+@pytest.mark.parametrize("sink", SINKS)
+def test_every_insert_selects_the_sink_columns_in_order(sink):
+    tables = create_tables(SINKS[sink].read_text())
+    assert set(tables) == {f"lake.streamhouse.{n}" for n in SINK_TABLES}
+    inserts = re.findall(
+        r"INSERT INTO ([\w.]+)\s+(SELECT .*?);", (SQL / "processing/20_insert.sql").read_text(), re.S
+    )
+    assert {t for t, _ in inserts} == set(tables)
     for target, select in inserts:
-        assert select_list_names(select) == create_table_columns(sinks[target]), target
+        assert select_list_names(select) == create_table_columns(tables[target]), target
+
+
+def column_definitions(statement: str) -> list[str]:
+    """Column definitions (name, type, primary key) with comments and whitespace removed."""
+    body = strip_comments(statement)
+    start = body.index("(")
+    depth = 0
+    for i in range(start, len(body)):
+        depth += body[i] == "("
+        depth -= body[i] == ")"
+        if depth == 0:
+            return [" ".join(p.split()) for p in split_top_level(body[start + 1 : i])]
+    raise AssertionError("unbalanced")
+
+
+def test_all_sinks_have_the_same_columns_types_and_keys():
+    reference = {
+        n: column_definitions(st)
+        for n, st in create_tables(SINKS[DEFAULT_SINK].read_text()).items()
+    }
+    for sink, path in SINKS.items():
+        got = {n: column_definitions(st) for n, st in create_tables(path.read_text()).items()}
+        assert got == reference, sink
+
+
+@pytest.mark.parametrize("sink", SINKS)
+def test_every_sink_defines_catalog_lake_and_the_database(sink):
+    text = strip_comments(SINKS[sink].read_text())
+    assert re.search(r"CREATE CATALOG lake WITH", text)
+    assert "CREATE DATABASE IF NOT EXISTS lake.streamhouse;" in text
+
+
+def test_default_sink_is_the_verified_paimon_table_location_path():
+    compose = (ROOT / "compose.yaml").read_text()
+    assert "${FWS_SINK:-paimon-table-location}" in compose
+    assert DEFAULT_SINK in SINKS
 
 
 def test_insert_sources_are_views_that_exist():
     views = set(
         re.findall(r"CREATE TEMPORARY VIEW (\w+)", (SQL / "processing/10_views.sql").read_text())
     )
-    tables = set(create_tables((SQL / "processing/00_sources_sinks.sql").read_text()))
     for _, source in re.findall(
         r"INSERT INTO ([\w.]+)\s+SELECT .*?FROM (\w+);",
         (SQL / "processing/20_insert.sql").read_text(),
         re.S,
     ):
-        assert source in views | tables
+        assert source in views | source_names()
 
 
 def test_views_only_read_the_declared_source_tables_or_other_views():
-    sources = {
-        n
-        for n in create_tables((SQL / "processing/00_sources_sinks.sql").read_text())
-        if not n.startswith("paimon.")
-    }
     views_sql = (SQL / "processing/10_views.sql").read_text()
     views = set(re.findall(r"CREATE TEMPORARY VIEW (\w+)", views_sql))
     referenced = set(re.findall(r"\b(?:FROM|JOIN)\s+(\w+)", strip_comments(views_sql)))
-    assert referenced <= sources | views, referenced - sources - views
-    assert not any(n.startswith("paimon") for n in referenced)
+    assert referenced <= source_names() | views, referenced - source_names() - views
+    assert not any(n.startswith(("paimon", "lake")) for n in referenced)
+    assert "forecast_periods" in referenced  # the one view that tests supply as fixture data
 
 
-def test_paimon_tables_publish_iceberg_metadata_with_compaction():
+def test_paimon_sinks_with_table_location_publish_iceberg_metadata_with_compaction():
     # Without these two options an Iceberg reader would see an empty or stale table.
-    for name, stmt in create_tables((SQL / "processing/00_sources_sinks.sql").read_text()).items():
-        if name.startswith("paimon."):
-            assert "'metadata.iceberg.storage' = 'table-location'" in stmt, name
-            assert "'full-compaction.delta-commits' = '1'" in stmt, name
+    for name, stmt in create_tables(SINKS["paimon-table-location"].read_text()).items():
+        assert "'metadata.iceberg.storage' = 'table-location'" in stmt, name
+        assert "'full-compaction.delta-commits' = '1'" in stmt, name
 
 
-def test_paimon_columns_use_iceberg_compatible_types():
+def test_paimon_polaris_sink_publishes_to_the_rest_catalog():
+    text = SINKS["paimon-polaris"].read_text()
+    for name, stmt in create_tables(text).items():
+        for option in (
+            "'metadata.iceberg.storage' = 'rest-catalog'",
+            "'metadata.iceberg.rest.uri' = 'http://polaris:8181/api/catalog'",
+            "'metadata.iceberg.rest.warehouse' = 'fws_paimon'",
+            "'full-compaction.delta-commits' = '1'",
+        ):
+            assert option in stmt, (name, option)
+        assert "table-location" not in stmt
+
+
+def test_iceberg_polaris_sink_is_native_iceberg_v2_upsert():
+    text = strip_comments(SINKS["iceberg-polaris"].read_text())
+    assert "'type' = 'iceberg'" in text and "'warehouse' = 'fws_iceberg'" in text
+    for name, stmt in create_tables(text).items():
+        assert "'format-version' = '2'" in stmt, name
+        assert "'write.upsert.enabled' = 'true'" in stmt, name
+        assert "paimon" not in stmt.lower()
+
+
+@pytest.mark.parametrize("sink", SINKS)
+def test_lakehouse_columns_use_iceberg_compatible_types(sink):
     # TIMESTAMP_LTZ needs precision 3-6 for Iceberg metadata (Paimon docs, "Data Types").
-    for name, stmt in create_tables((SQL / "processing/00_sources_sinks.sql").read_text()).items():
-        if name.startswith("paimon."):
-            for precision in re.findall(r"TIMESTAMP(?:_LTZ)?\((\d)\)", stmt):
-                assert 3 <= int(precision) <= 6, name
-            assert "TIME(" not in stmt.replace("TIMESTAMP", "")
+    for name, stmt in create_tables(SINKS[sink].read_text()).items():
+        for precision in re.findall(r"TIMESTAMP(?:_LTZ)?\((\d)\)", stmt):
+            assert 3 <= int(precision) <= 6, name
+        assert "TIME(" not in stmt.replace("TIMESTAMP", "")
+
+
+def test_weather_and_forecast_topics_are_declared_once_each():
+    topics = re.findall(r"'topic' = '([^']+)'", SOURCES.read_text())
+    assert sorted(topics) == [
+        "ops.booking_segments",
+        "ops.bookings",
+        "ops.flights",
+        "weather.forecasts",
+        "weather.observations",
+    ]

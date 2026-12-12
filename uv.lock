@@ -187,6 +187,7 @@ source = { editable = "services/dashboard" }
 dependencies = [
     { name = "duckdb" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "pytz" },
     { name = "uvicorn" },
 ]
@@ -195,6 +196,7 @@ dependencies = [
 requires-dist = [
     { name = "duckdb", specifier = ">=1.5,<2" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "pytz", specifier = ">=2024.1" },
     { name = "uvicorn", specifier = ">=0.32" },
 ]

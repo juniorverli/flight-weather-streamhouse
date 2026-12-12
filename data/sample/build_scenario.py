@@ -11,10 +11,16 @@ Frames (one JSON array per line):
   4    both persist, strong gusts at Amsterdam, low cloud at Zurich
   5    improving: Frankfurt and Amsterdam moderate, London fog lifting
   6    back to calm
+
+It also builds taf_scenario.json: the recorded TAFs (taf_recorded.json) with invented forecast
+groups for Frankfurt (thunderstorm from +2 h), Heathrow (freezing fog from +3 h) and Amsterdam
+(a TEMPO gust group, which counts as MODERATE at most). Times are relative to each record's issue
+time; the poller's replay mode shifts them so the forecast reads as just issued.
 """
 
 import copy
 import json
+from datetime import datetime
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -94,3 +100,59 @@ frames = [
 out = here / "metar_scenario.jsonl"
 out.write_text("\n".join(json.dumps(f, separators=(",", ":")) for f in frames) + "\n")
 print(f"wrote {out} with {len(frames)} frames")
+
+
+# ---------------------------------------------------------------------------- TAF scenario
+
+taf_base = json.loads((here / "taf_recorded.json").read_text())
+
+
+def group(issue, hours_from, hours_to, change=None, probability=None, **fields):
+    rec = {
+        "timeFrom": issue + int(hours_from * 3600),
+        "timeTo": issue + int(hours_to * 3600),
+        "timeBec": None,
+        "fcstChange": change,
+        "probability": probability,
+        "wdir": None, "wspd": None, "wgst": None,
+        "wshearHgt": None, "wshearDir": None, "wshearSpd": None,
+        "visib": "", "altim": None, "vertVis": None, "wxString": None, "notDecoded": None,
+        "clouds": [], "icgTurb": [], "temp": [],
+    }  # fmt: skip
+    rec.update(fields)
+    return rec
+
+
+def synthetic_taf(record, groups, raw_text):
+    rec = copy.deepcopy(record)
+    issue = int(datetime.fromisoformat(rec["issueTime"].replace("Z", "+00:00")).timestamp())
+    rec["fcsts"] = [g(issue) for g in groups]
+    rec["validTimeFrom"] = issue
+    rec["validTimeTo"] = issue + 24 * 3600
+    rec["rawTAF"] = f"SYNTHETIC {raw_text}"
+    rec["synthetic"] = True
+    return rec
+
+
+taf_by_icao = {r["icaoId"]: r for r in taf_base}
+calm_base = dict(wdir=250, wspd=8, visib="6+", clouds=[{"cover": "FEW", "base": 3000}])
+taf_overrides = {
+    "EDDF": synthetic_taf(taf_by_icao["EDDF"], [
+        lambda i: group(i, 0, 2, **calm_base),
+        lambda i: group(i, 2, 24, "FM", wdir=240, wspd=20, wgst=36, visib=1.2, wxString="+TSRA",
+                        clouds=[{"cover": "BKN", "base": 1200}]),
+    ], "EDDF 24H FM+2H 24020G36KT 2000 +TSRA BKN012CB"),
+    "EGLL": synthetic_taf(taf_by_icao["EGLL"], [
+        lambda i: group(i, 0, 3, **calm_base),
+        lambda i: group(i, 3, 24, "BECMG", wdir=100, wspd=3, visib=0.3, wxString="FZFG",
+                        vertVis=1, clouds=[{"cover": "OVX", "base": 100}]),
+    ], "EGLL 24H BECMG+3H 10003KT 0500 FZFG VV001"),
+    "EHAM": synthetic_taf(taf_by_icao["EHAM"], [
+        lambda i: group(i, 0, 24, **calm_base),
+        lambda i: group(i, 1, 6, "TEMPO", wdir=270, wspd=28, wgst=44, visib="6+"),
+    ], "EHAM 24H TEMPO+1H/+6H 27028G44KT"),
+}
+taf_frame = [taf_overrides.get(r["icaoId"], r) for r in taf_base]
+out = here / "taf_scenario.json"
+out.write_text(json.dumps(taf_frame, separators=(",", ":")) + "\n")
+print(f"wrote {out} with {len(taf_frame)} records")

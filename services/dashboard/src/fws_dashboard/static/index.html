@@ -51,7 +51,7 @@
 <main>
   <h1>Flight weather streamhouse</h1>
   <p class="sub">Flights affected by weather, and the passengers whose connections are at risk.
-     Read from Paimon tables through their Iceberg metadata. <span id="status">loading…</span></p>
+     Read through Iceberg metadata (DuckDB), from the lakehouse tables the Flink job writes. <span id="status">loading…</span></p>
 
   <div class="tiles" id="tiles"></div>
 
@@ -59,19 +59,23 @@
     <h2>Flights at risk</h2>
     <div id="flights"></div>
     <p class="note">Pax = booked passengers; High / Med. = connections through this flight rated HIGH / MEDIUM. Not yet departed, and cancelled, delayed 30+ minutes, affected by weather at
-       origin or destination, or carrying passengers with a HIGH-risk connection.</p>
+       origin or destination, SEVERE forecast (TAF) around departure or arrival, or carrying passengers with a HIGH-risk connection.</p>
   </section>
 
   <section>
     <h2>Passengers to rebook</h2>
     <div id="passengers"></div>
     <p class="note">Connections rated HIGH: a leg is cancelled, the expected connection is under
-       45 minutes, or severe weather and under 90 minutes. Gold and silver members first.</p>
+       45 minutes, or severe weather and under 90 minutes. A SEVERE forecast with under 90 minutes
+       makes a connection MEDIUM. Gold and silver members first.</p>
   </section>
 
   <section>
     <h2>Weather</h2>
     <div id="weather"></div>
+    <p class="note">Observations are METARs. The forecast is the worst period of the airport's
+       latest TAF; TEMPO and PROB groups count as MODERATE at most.</p>
+    <div id="forecast"></div>
   </section>
 </main>
 
@@ -123,9 +127,9 @@ async function get(path) {
 async function refresh() {
   const status = document.getElementById("status");
   try {
-    const [summary, flights, pax, wx] = await Promise.all([
+    const [summary, flights, pax, wx, fc] = await Promise.all([
       get("/api/summary"), get("/api/flights-at-risk"),
-      get("/api/passengers-to-rebook"), get("/api/weather"),
+      get("/api/passengers-to-rebook"), get("/api/weather"), get("/api/forecast"),
     ]);
 
     const tiles = document.getElementById("tiles");
@@ -148,6 +152,10 @@ async function refresh() {
       { label: "Delay", num: true, render: r => r.dep_delay_min > 0 ? "+" + r.dep_delay_min + " min" : "" },
       { label: "Origin wx", render: r => hazard(r.origin_wx_risk, r.origin_hazards) },
       { label: "Destination wx", render: r => hazard(r.dest_wx_risk, r.dest_hazards) },
+      { label: "Forecast (dep / arr)", render: r => {
+          const s = el("span");
+          s.append(hazard(r.origin_fc_risk, r.origin_fc_hazards), " ", hazard(r.dest_fc_risk, r.dest_fc_hazards));
+          return s; } },
       { label: "Pax", num: true, key: "pax_booked" },
       { label: "High", num: true, key: "connections_high" },
       { label: "Med.", num: true, key: "connections_medium" },
@@ -175,6 +183,15 @@ async function refresh() {
       { label: "Observed", render: r => time(r.obs_time) },
       { label: "Source", key: "source" },
     ], wx.rows, wx.ready ? "No observations." : "No weather yet. Start the weather poller (live or replay)."));
+
+    setBody("forecast", table([
+      { label: "Airport", render: r => r.iata + " (" + r.icao + ")" },
+      { label: "Worst forecast risk", render: r => chip(r.max_risk) },
+      { label: "Hazards", render: r => (r.max_hazards || "").replaceAll(",", ", ") },
+      { label: "Issued", render: r => time(r.issue_time) },
+      { label: "Valid until", render: r => r.valid_to ? r.valid_to.slice(5, 10) + " " + time(r.valid_to) : "" },
+      { label: "Source", key: "source" },
+    ], fc.rows, fc.ready ? "No forecasts." : "No forecasts yet. The poller publishes TAFs about every 30 minutes."));
 
     status.textContent = "updated " + new Date().toLocaleTimeString();
   } catch (err) {

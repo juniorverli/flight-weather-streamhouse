@@ -1,5 +1,8 @@
 """Runs sql/processing/10_views.sql, the same file production uses, over fixture rows in Flink
 batch mode and checks the results. Slow (starts a Flink container, ~30 s), so everything is one run.
+
+The forecast fixtures are rows of the `forecast` table (one array of periods per airport); the real
+`forecast_periods` view from 00_sources.sql unnests them, so that statement is tested too.
 """
 
 from dataclasses import dataclass
@@ -9,6 +12,7 @@ import pytest
 
 from tests.conftest import ROOT
 from tests.flink_sql.runner import parse_tables, run_script
+from tests.sqlparse import statements
 
 pytestmark = pytest.mark.flink
 
@@ -88,11 +92,83 @@ CASES = [
         airports=("CLR", "SVR", "CLR"),
         out_status="CANCELLED",
     ),
+    # Forecast (TAF) cases. FSV: severe thunderstorm forecast all day; FMO: moderate wind;
+    # FLT: calm now, severe fog forecast only from T0 + 6 h (outside every flight's window).
+    Case(
+        "fc_severe_origin_80",
+        "MEDIUM",
+        "FORECAST_SEVERE_WEATHER",
+        80,
+        airports=("FSV", "CLR", "CLR"),
+    ),
+    Case(
+        "fc_severe_origin_120",
+        "LOW",
+        "FORECAST_SEVERE_WEATHER",
+        120,
+        airports=("FSV", "CLR", "CLR"),
+    ),
+    Case(
+        "fc_moderate_80",
+        "LOW",
+        "FORECAST_MODERATE_WEATHER",
+        80,
+        airports=("CLR", "FMO", "CLR"),
+    ),
+    Case("fc_late_period", "LOW", "", 80, airports=("FLT", "FLT", "FLT")),
+    Case(
+        "fc_and_observed_severe",
+        "HIGH",
+        "SEVERE_WEATHER,FORECAST_SEVERE_WEATHER",
+        80,
+        airports=("SVR", "FSV", "CLR"),
+    ),
+    Case(
+        "fc_severe_origin_but_departed",
+        "LOW",
+        "",
+        80,
+        airports=("FSV", "CLR", "CLR"),
+        in_status="DEPARTED",
+    ),
 ]
 
 
 def ts(dt: datetime) -> str:
     return f"TIMESTAMP '{dt:%Y-%m-%d %H:%M:%S}'"
+
+
+def forecast_view() -> str:
+    """The `forecast` table as fixture rows, and the production `forecast_periods` view on top."""
+
+    def period(start, end, change, risk, hazards):
+        return (
+            f"ROW(CAST({ts(start)} AS TIMESTAMP_LTZ(3)), CAST({ts(end)} AS TIMESTAMP_LTZ(3)), "
+            f"CAST('{change}' AS STRING), CAST(NULL AS INT), CAST(NULL AS INT), CAST(NULL AS INT), "
+            f"CAST(NULL AS INT), CAST(NULL AS INT), CAST('' AS STRING), CAST('{risk}' AS STRING), "
+            f"CAST('{hazards}' AS STRING))"
+        )
+
+    day = (T0 - timedelta(hours=12), T0 + timedelta(hours=12))
+    late = T0 + timedelta(hours=6)
+    airports = {
+        "FSV": [period(*day, "BASE", "NONE", ""), period(*day, "FM", "SEVERE", "THUNDERSTORM")],
+        "FMO": [period(*day, "BECMG", "MODERATE", "STRONG_WIND")],
+        "FLT": [
+            period(day[0], late, "BASE", "NONE", ""),
+            period(late, day[1], "FM", "SEVERE", "FOG"),
+        ],
+    }
+    selects = " UNION ALL ".join(
+        f"SELECT CAST('{iata}' AS STRING) AS iata, ARRAY[{', '.join(periods)}] AS periods"
+        for iata, periods in airports.items()
+    )
+    unnest = next(
+        st
+        for st in statements((ROOT / "sql/processing/00_sources.sql").read_text())
+        if st.startswith("CREATE TEMPORARY VIEW forecast_periods")
+    )
+    return f"CREATE TEMPORARY VIEW forecast AS {selects};\n{unnest};\n"
 
 
 def fixtures_sql() -> str:
@@ -175,13 +251,16 @@ def fixtures_sql() -> str:
                 "('CLR', 'NONE', '')",
             ],
         )
+        + forecast_view()
     )
 
 
 QUERIES = """
 SELECT connection_id, risk_level, risk_reasons, expected_connection_min,
-       scheduled_connection_min, weather_score FROM connection_risk_v ORDER BY connection_id;
-SELECT flight_id, status, dep_delay_min, origin_wx_risk, dest_wx_risk, weather_score
+       scheduled_connection_min, weather_score, forecast_score FROM connection_risk_v
+       ORDER BY connection_id;
+SELECT flight_id, status, dep_delay_min, origin_wx_risk, dest_wx_risk, weather_score,
+       origin_fc_risk, origin_fc_hazards, dest_fc_risk, dest_fc_hazards, forecast_score
        FROM flight_state_v ORDER BY flight_id;
 SELECT flight_id, pax_booked, connections_high, connections_medium
        FROM flight_impact_v ORDER BY flight_id;
@@ -247,6 +326,30 @@ def test_flight_state_delay_and_weather(result):
         f["inbound_cancelled-in"]["weather_score"] == "0"
     )  # cancelled flights are not at weather risk
     assert f["outbound_departed-in"]["weather_score"] == "0"  # arrived
+
+
+def test_forecast_columns_on_flight_state(result):
+    f = result["flights"]
+    severe = f["fc_severe_origin_80-in"]
+    assert (severe["origin_fc_risk"], severe["origin_fc_hazards"]) == ("SEVERE", "THUNDERSTORM")
+    assert severe["dest_fc_risk"] == "UNKNOWN" and severe["forecast_score"] == "2"
+    # the worst of two overlapping periods wins (BASE NONE and FM SEVERE both cover the flight)
+    assert f["fc_moderate_80-in"]["dest_fc_risk"] == "MODERATE"
+    assert f["fc_moderate_80-in"]["dest_fc_hazards"] == "STRONG_WIND"
+    assert f["fc_moderate_80-in"]["forecast_score"] == "1"
+    # a severe period that starts after the flight's window does not count
+    late = f["fc_late_period-in"]
+    assert (late["origin_fc_risk"], late["dest_fc_risk"], late["forecast_score"]) == (
+        "NONE",
+        "NONE",
+        "0",
+    )
+    # no TAF for the airport: unknown, and no score
+    assert f["ok_clear-in"]["origin_fc_risk"] == "UNKNOWN" and f["ok_clear-in"]["forecast_score"] == "0"
+    # origin forecast stops mattering once the flight has left, but is still reported
+    gone = f["fc_severe_origin_but_departed-in"]
+    assert (gone["origin_fc_risk"], gone["forecast_score"]) == ("SEVERE", "0")
+    assert f["inbound_cancelled-in"]["forecast_score"] == "0"
 
 
 def test_every_flight_is_in_flight_state_and_impact(result):

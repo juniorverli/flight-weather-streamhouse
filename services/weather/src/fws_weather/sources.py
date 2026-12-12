@@ -15,6 +15,7 @@ from .stations import STATIONS
 log = logging.getLogger("fws.weather")
 
 API_URL = "https://aviationweather.gov/api/data/metar"
+TAF_API_URL = "https://aviationweather.gov/api/data/taf"
 # The API asks for a custom user agent and at most 100 requests per minute. We make one request
 # per poll for all stations, and never more often than MIN_POLL_SECONDS.
 USER_AGENT = "flight-weather-streamhouse/0.1 (demo; https://github.com/juniorverli/flight-weather-streamhouse)"
@@ -26,7 +27,9 @@ class FetchError(RuntimeError):
 
 
 class LiveSource:
-    """One GET for all stations, a small on-disk cache, and conditional requests."""
+    """One GET for all stations, a small on-disk cache, and conditional requests.
+
+    Used for both endpoints: METARs (`API_URL`, the default) and TAFs (`TAF_API_URL`)."""
 
     def __init__(
         self,
@@ -34,7 +37,9 @@ class LiveSource:
         min_age_seconds: float = 300,
         client: httpx.Client | None = None,
         clock=time.time,
+        api_url: str = API_URL,
     ):
+        self.api_url = api_url
         self.cache_path = cache_path
         self.min_age = max(min_age_seconds, MIN_POLL_SECONDS)
         self.client = client or httpx.Client(timeout=15, headers={"User-Agent": USER_AGENT})
@@ -67,7 +72,7 @@ class LiveSource:
         headers = {"If-None-Match": cached["etag"]} if cached and cached.get("etag") else {}
         params = {"ids": ",".join(STATIONS.values()), "format": "json"}
         try:
-            response = self.client.get(API_URL, params=params, headers=headers)
+            response = self.client.get(self.api_url, params=params, headers=headers)
         except httpx.HTTPError as exc:
             raise FetchError(f"request failed: {exc}") from exc
 

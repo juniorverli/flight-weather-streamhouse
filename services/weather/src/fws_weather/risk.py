@@ -21,10 +21,20 @@ highest level present.
 
 from __future__ import annotations
 
-from .metar import Observation
+from typing import Protocol
 
 NONE, MODERATE, SEVERE = "NONE", "MODERATE", "SEVERE"
 _RANK = {NONE: 0, MODERATE: 1, SEVERE: 2}
+
+
+class Conditions(Protocol):
+    """What the rules read. Both a METAR `Observation` and a TAF `ForecastPeriod` provide it."""
+
+    wx: str
+    visibility_m: int | None
+    ceiling_ft: int | None
+    wind_kt: int
+    gust_kt: int | None
 
 
 def _tokens(wx: str) -> list[str]:
@@ -40,7 +50,7 @@ def _strip(token: str) -> tuple[str, str]:
     return "", token
 
 
-def hazards(obs: Observation) -> list[tuple[str, str]]:
+def hazards(obs: Conditions) -> list[tuple[str, str]]:
     """(hazard code, level) for everything that applies to this observation."""
     found: dict[str, str] = {}
 
@@ -93,9 +103,18 @@ def hazards(obs: Observation) -> list[tuple[str, str]]:
     return sorted(found.items(), key=lambda kv: (-_RANK[kv[1]], kv[0]))
 
 
-def classify(obs: Observation) -> tuple[str, list[str]]:
+def classify(obs: Conditions) -> tuple[str, list[str]]:
     """(overall risk, hazard codes ordered worst first)."""
     items = hazards(obs)
     if not items:
         return NONE, []
     return items[0][1], [code for code, _ in items]
+
+
+def rank(level: str) -> int:
+    return _RANK[level]
+
+
+def cap(level: str, ceiling: str) -> str:
+    """The lower of two risk levels."""
+    return level if _RANK[level] <= _RANK[ceiling] else ceiling

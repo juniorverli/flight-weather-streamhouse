@@ -15,14 +15,15 @@ def make_tables(tmp_path):
     con.execute("SET TimeZone = 'UTC'")
     con.execute("""
         CREATE TABLE flight_state AS SELECT * FROM (VALUES
-          ('F1','SH1','LHR','FRA','SCHEDULED','A1', TIMESTAMPTZ '2026-12-11 10:00:00+00', TIMESTAMPTZ '2026-12-11 10:00:00+00', 0,  'NONE','', 'SEVERE','THUNDERSTORM', 2),
-          ('F2','SH2','FRA','AMS','DELAYED',  'B2', TIMESTAMPTZ '2026-12-11 10:30:00+00', TIMESTAMPTZ '2026-12-11 11:30:00+00', 60, 'NONE','', 'NONE','',             0),
-          ('F3','SH3','AMS','CDG','SCHEDULED','C3', TIMESTAMPTZ '2026-12-11 11:00:00+00', TIMESTAMPTZ '2026-12-11 11:00:00+00', 0,  'NONE','', 'NONE','',             0),
-          ('F4','SH4','CDG','MAD','CANCELLED','D4', TIMESTAMPTZ '2026-12-11 12:00:00+00', TIMESTAMPTZ '2026-12-11 12:00:00+00', 0,  'NONE','', 'NONE','',             0),
-          ('F5','SH5','MAD','ZRH','DEPARTED', 'E5', TIMESTAMPTZ '2026-12-11 09:00:00+00', TIMESTAMPTZ '2026-12-11 09:00:00+00', 0,  'SEVERE','FOG','SEVERE','FOG',    2),
-          ('F6','SH6','ZRH','CPH','SCHEDULED','F6', TIMESTAMPTZ '2026-12-11 13:00:00+00', TIMESTAMPTZ '2026-12-11 13:00:00+00', 0,  'NONE','', 'NONE','',             0)
+          ('F1','SH1','LHR','FRA','SCHEDULED','A1', TIMESTAMPTZ '2026-12-11 10:00:00+00', TIMESTAMPTZ '2026-12-11 10:00:00+00', 0,  'NONE','', 'SEVERE','THUNDERSTORM', 2, 'NONE','','SEVERE','THUNDERSTORM', 2),
+          ('F2','SH2','FRA','AMS','DELAYED',  'B2', TIMESTAMPTZ '2026-12-11 10:30:00+00', TIMESTAMPTZ '2026-12-11 11:30:00+00', 60, 'NONE','', 'NONE','',             0, 'NONE','','NONE','', 0),
+          ('F3','SH3','AMS','CDG','SCHEDULED','C3', TIMESTAMPTZ '2026-12-11 11:00:00+00', TIMESTAMPTZ '2026-12-11 11:00:00+00', 0,  'NONE','', 'NONE','',             0, 'NONE','','NONE','', 0),
+          ('F4','SH4','CDG','MAD','CANCELLED','D4', TIMESTAMPTZ '2026-12-11 12:00:00+00', TIMESTAMPTZ '2026-12-11 12:00:00+00', 0,  'NONE','', 'NONE','',             0, 'NONE','','NONE','', 0),
+          ('F5','SH5','MAD','ZRH','DEPARTED', 'E5', TIMESTAMPTZ '2026-12-11 09:00:00+00', TIMESTAMPTZ '2026-12-11 09:00:00+00', 0,  'SEVERE','FOG','SEVERE','FOG',    2, 'NONE','','NONE','', 0),
+          ('F6','SH6','ZRH','CPH','SCHEDULED','F6', TIMESTAMPTZ '2026-12-11 13:00:00+00', TIMESTAMPTZ '2026-12-11 13:00:00+00', 0,  'NONE','', 'NONE','',             0, 'MODERATE','STRONG_WIND','SEVERE','FOG', 2)
         ) t(flight_id, flight_no, origin, destination, status, gate, sched_dep, est_dep, dep_delay_min,
-            origin_wx_risk, origin_hazards, dest_wx_risk, dest_hazards, weather_score)
+            origin_wx_risk, origin_hazards, dest_wx_risk, dest_hazards, weather_score,
+            origin_fc_risk, origin_fc_hazards, dest_fc_risk, dest_fc_hazards, forecast_score)
     """)
     con.execute("""
         CREATE TABLE flight_impact AS SELECT * FROM (VALUES
@@ -31,14 +32,15 @@ def make_tables(tmp_path):
     """)
     con.execute("""
         CREATE TABLE connection_risk AS SELECT * FROM (VALUES
-          ('c1','b1','p1','Ana Ardent','GOLD',  'FRA','F2','SH2','DELAYED',  'F1','SH1','SCHEDULED', 60, 20,'HIGH',  'BELOW_MIN_CONNECT_TIME'),
-          ('c2','b2','p2','Bo Brook',  'NONE',  'FRA','F2','SH2','DELAYED',  'F1','SH1','SCHEDULED', 60, 10,'HIGH',  'BELOW_MIN_CONNECT_TIME'),
-          ('c3','b3','p3','Cy Calder', 'SILVER','AMS','F3','SH3','SCHEDULED','F4','SH4','CANCELLED', 90, 90,'HIGH',  'OUTBOUND_CANCELLED'),
-          ('c4','b3','p3','Cy Calder', 'SILVER','MAD','F4','SH4','CANCELLED','F5','SH5','DEPARTED',  90, 90,'CLOSED','OUTBOUND_ALREADY_DEPARTED'),
-          ('c5','b5','p5','Di Dane',   'NONE',  'CDG','F3','SH3','SCHEDULED','F6','SH6','SCHEDULED', 80, 80,'MEDIUM','TIGHT_CONNECTION')
+          ('c1','b1','p1','Ana Ardent','GOLD',  'FRA','F2','SH2','DELAYED',  'F1','SH1','SCHEDULED', 60, 20, 0, 0, 'HIGH',  'BELOW_MIN_CONNECT_TIME'),
+          ('c2','b2','p2','Bo Brook',  'NONE',  'FRA','F2','SH2','DELAYED',  'F1','SH1','SCHEDULED', 60, 10, 0, 0, 'HIGH',  'BELOW_MIN_CONNECT_TIME'),
+          ('c3','b3','p3','Cy Calder', 'SILVER','AMS','F3','SH3','SCHEDULED','F4','SH4','CANCELLED', 90, 90, 0, 0, 'HIGH',  'OUTBOUND_CANCELLED'),
+          ('c4','b3','p3','Cy Calder', 'SILVER','MAD','F4','SH4','CANCELLED','F5','SH5','DEPARTED',  90, 90, 0, 0, 'CLOSED','OUTBOUND_ALREADY_DEPARTED'),
+          ('c5','b5','p5','Di Dane',   'NONE',  'CDG','F3','SH3','SCHEDULED','F6','SH6','SCHEDULED', 80, 80, 0, 0, 'MEDIUM','TIGHT_CONNECTION')
         ) t(connection_id, booking_id, passenger_id, passenger_name, loyalty_tier, connection_airport,
             inbound_flight_id, inbound_flight_no, inbound_status, outbound_flight_id, outbound_flight_no,
-            outbound_status, scheduled_connection_min, expected_connection_min, risk_level, risk_reasons)
+            outbound_status, scheduled_connection_min, expected_connection_min, weather_score, forecast_score,
+            risk_level, risk_reasons)
     """)
     con.execute("""
         CREATE TABLE weather_latest AS SELECT * FROM (VALUES
@@ -48,7 +50,14 @@ def make_tables(tmp_path):
         ) t(iata, icao, obs_time, weather_risk, hazards, visibility_m, wind_kt, gust_kt, ceiling_ft,
             flight_category, source)
     """)
-    for name in ("flight_state", "flight_impact", "connection_risk", "weather_latest"):
+    con.execute("""
+        CREATE TABLE forecast_latest AS SELECT * FROM (VALUES
+          ('FRA','EDDF', TIMESTAMPTZ '2026-12-11 08:00:00+00', TIMESTAMPTZ '2026-12-11 08:00:00+00', TIMESTAMPTZ '2026-12-12 08:00:00+00', 'SEVERE',   'THUNDERSTORM', 'replay'),
+          ('AMS','EHAM', TIMESTAMPTZ '2026-12-11 08:00:00+00', TIMESTAMPTZ '2026-12-11 08:00:00+00', TIMESTAMPTZ '2026-12-12 08:00:00+00', 'NONE',     '',             'live'),
+          ('LHR','EGLL', TIMESTAMPTZ '2026-12-11 08:00:00+00', TIMESTAMPTZ '2026-12-11 08:00:00+00', TIMESTAMPTZ '2026-12-12 08:00:00+00', 'MODERATE', 'HEAVY_RAIN',   'live')
+        ) t(iata, icao, issue_time, valid_from, valid_to, max_risk, max_hazards, source)
+    """)
+    for name in ("flight_state", "flight_impact", "connection_risk", "weather_latest", "forecast_latest"):
         con.execute(f"COPY {name} TO '{tmp_path}/{name}.parquet' (FORMAT parquet)")
     return Lake(lambda t: f"read_parquet('{tmp_path}/{t}.parquet')", duckdb.connect())
 
@@ -62,8 +71,9 @@ def test_flights_at_risk_selects_and_orders_correctly(client):
     body = client.get("/api/flights-at-risk").json()
     assert body["ready"] is True
     flights = [r["flight_no"] for r in body["rows"]]
-    # SH5 has departed, SH6 is fine. Most HIGH connections first.
-    assert flights == ["SH1", "SH4", "SH3", "SH2"]
+    # SH5 has departed. Most HIGH connections first; SH6 is listed for its SEVERE forecast,
+    # and ahead of the merely delayed SH2.
+    assert flights == ["SH1", "SH4", "SH3", "SH6", "SH2"]
     first = body["rows"][0]
     assert first["connections_high"] == 3 and first["pax_booked"] == 10
     assert first["dest_hazards"] == "THUNDERSTORM"
@@ -91,11 +101,11 @@ def test_limit_is_applied_and_validated(client):
 
 def test_summary_counts(client):
     # open = not departed/arrived: SH1, SH2, SH3, SH4 (cancelled), SH6
-    # at risk = open and (cancelled, weather, or 30+ min late): SH1, SH2, SH4
+    # at risk = open and (cancelled, weather, SEVERE forecast, or 30+ min late): SH1, SH2, SH4, SH6
     assert client.get("/api/summary").json() == {
         "ready": True,
         "open_flights": 5,
-        "flights_at_risk": 3,
+        "flights_at_risk": 4,
         "connections_high": 3,
         "passengers_to_rebook": 3,
         "connections_medium": 1,
@@ -127,3 +137,14 @@ def test_iceberg_scan_expression():
     assert (
         scan("flight_state") == "iceberg_scan('s3://warehouse/paimon/streamhouse.db/flight_state')"
     )
+
+
+def test_forecast_worst_first_and_forecast_columns_on_flights(client):
+    rows = client.get("/api/forecast").json()["rows"]
+    assert [(r["iata"], r["max_risk"]) for r in rows] == [
+        ("FRA", "SEVERE"), ("LHR", "MODERATE"), ("AMS", "NONE")
+    ]
+    assert rows[0]["valid_to"].startswith("2026-12-12T08:00:00")
+    flights = {r["flight_no"]: r for r in client.get("/api/flights-at-risk").json()["rows"]}
+    assert flights["SH6"]["forecast_score"] == 2
+    assert (flights["SH6"]["origin_fc_risk"], flights["SH6"]["dest_fc_hazards"]) == ("MODERATE", "FOG")

@@ -1,5 +1,13 @@
-# flight-weather-streamhouse: Postgres -> Flink CDC -> Kafka -> Flink SQL -> Paimon (Iceberg metadata) on RustFS.
-# Demo credentials only. All ports are bound to 127.0.0.1.
+# flight-weather-streamhouse: Postgres -> Flink CDC -> Kafka -> Flink SQL -> lakehouse tables on RustFS.
+#
+# LOCAL USE ONLY. Every credential below is a throwaway default for a laptop stack, and every
+# port is bound to 127.0.0.1. Do not reuse any of them anywhere else.
+#
+# The lakehouse sink is chosen with FWS_SINK (see README, "Choosing the table format"):
+#   paimon-table-location  Paimon, Iceberg metadata next to the table. Default, verified.
+#   paimon-polaris         Paimon, Iceberg metadata published to Polaris. Unverified.
+#   iceberg-polaris        Native Iceberg through Polaris. Unverified.
+# The two Polaris sinks need the `polaris` profile. scripts/up.sh sets both.
 
 name: flight-weather-streamhouse
 
@@ -13,6 +21,9 @@ x-flink-env: &flink-env
   S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
   S3_ACCESS_KEY: ${S3_ACCESS_KEY:-fws-local-access}
   S3_SECRET_KEY: ${S3_SECRET_KEY:-fws-local-secret-0001}
+  # Polaris (profile `polaris`): only used by the two Polaris sinks.
+  POLARIS_CLIENT_ID: ${POLARIS_CLIENT_ID:-root}
+  POLARIS_CLIENT_SECRET: ${POLARIS_CLIENT_SECRET:-fws-local-polaris-secret}
   FLINK_PROPERTIES: |
     rest.address: flink-jobmanager
     rest.bind-address: 0.0.0.0
@@ -22,9 +33,15 @@ x-flink-env: &flink-env
     execution.checkpointing.dir: file:///flink-state/checkpoints
     restart-strategy.type: exponential-delay
 
+# The Flink image carries the Paimon jars always, and the Iceberg and Paimon-Iceberg jars only for
+# the two Polaris sinks, so the default image stays exactly the verified one.
+x-flink-image: &flink-image fws-flink:${FWS_SINK:-paimon-table-location}
+
 x-flink-build: &flink-build
   context: docker/flink
   dockerfile: Dockerfile
+  args:
+    FWS_SINK: ${FWS_SINK:-paimon-table-location}
 
 services:
   postgres:
@@ -75,7 +92,7 @@ services:
     command:
       - |
         set -e
-        for t in ops.flights ops.bookings ops.booking_segments weather.observations; do
+        for t in ops.flights ops.bookings ops.booking_segments weather.observations weather.forecasts; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
             --topic "$$t" --partitions 1 --replication-factor 1 --config cleanup.policy=compact
         done
@@ -121,7 +138,7 @@ services:
 
   flink-jobmanager:
     build: *flink-build
-    image: fws-flink:local
+    image: *flink-image
     command: jobmanager
     environment: *flink-env
     volumes: [flink-state:/flink-state]
@@ -132,7 +149,7 @@ services:
       retries: 30
 
   flink-taskmanager:
-    image: fws-flink:local
+    image: *flink-image
     command: taskmanager
     depends_on:
       flink-jobmanager: {condition: service_healthy}
@@ -141,7 +158,7 @@ services:
 
   # One-shot submitters. They exit once the job is running on the session cluster.
   sql-ingest:
-    image: fws-flink:local
+    image: *flink-image
     depends_on:
       flink-jobmanager: {condition: service_healthy}
       postgres: {condition: service_healthy}
@@ -154,11 +171,13 @@ services:
     command: ["/opt/fws/run-sql.sh", "fws-ingest-cdc", "/opt/fws/sql/ingest.sql"]
 
   sql-processing:
-    image: fws-flink:local
+    image: *flink-image
     depends_on:
       flink-jobmanager: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
       rustfs-init: {condition: service_completed_successfully}
+      # only present with the `polaris` profile; ignored otherwise
+      polaris-init: {condition: service_completed_successfully, required: false}
     restart: "no"
     environment: *flink-env
     volumes:
@@ -167,7 +186,8 @@ services:
     command:
       - /opt/fws/run-sql.sh
       - fws-processing
-      - /opt/fws/sql/processing/00_sources_sinks.sql
+      - /opt/fws/sql/processing/00_sources.sql
+      - /opt/fws/sql/processing/sinks/${FWS_SINK:-paimon-table-location}.sql
       - /opt/fws/sql/processing/10_views.sql
       - /opt/fws/sql/processing/20_insert.sql
 
@@ -184,8 +204,9 @@ services:
       postgres: {condition: service_healthy}
     restart: unless-stopped
 
-  # WEATHER_MODE=live polls aviationweather.gov (one request per 10 minutes, cached).
-  # WEATHER_MODE=replay plays data/sample/metar_scenario.jsonl (synthetic storm) offline.
+  # WEATHER_MODE=live polls aviationweather.gov (METARs every 10 minutes, TAFs every 30, cached).
+  # WEATHER_MODE=replay plays data/sample/metar_scenario.jsonl and taf_scenario.json (synthetic
+  # storm and forecast) offline.
   weather:
     build:
       <<: *python-build
@@ -197,6 +218,9 @@ services:
       WEATHER_MODE: ${WEATHER_MODE:-live}
       WEATHER_REPLAY_FILE: /app/data/sample/metar_scenario.jsonl
       WEATHER_CACHE: /cache/metar.json
+      # TAF forecasts: live polls aviationweather.gov every 30 minutes; replay plays this file
+      WEATHER_FORECASTS: ${WEATHER_FORECASTS:-on}
+      WEATHER_FORECAST_REPLAY_FILE: /app/data/sample/taf_scenario.json
     volumes: [weather-cache:/cache]
     depends_on:
       kafka-init: {condition: service_completed_successfully}
@@ -210,13 +234,80 @@ services:
     command: ["fws-dashboard"]
     environment:
       S3_ENDPOINT: ${DASHBOARD_S3_ENDPOINT:-rustfs:9000}   # host:port, no scheme
+      # The writer's keys by default (verified). `scripts/up.sh --readonly` switches these to
+      # the read-only RustFS user created by rustfs-readonly-init (unverified).
       S3_ACCESS_KEY: ${DASHBOARD_S3_ACCESS_KEY:-${S3_ACCESS_KEY:-fws-local-access}}
       S3_SECRET_KEY: ${DASHBOARD_S3_SECRET_KEY:-${S3_SECRET_KEY:-fws-local-secret-0001}}
       WAREHOUSE: s3://warehouse/paimon/streamhouse.db
+      # How to find the tables: `paimon-table-location` reads them by path; the Polaris sinks
+      # resolve each table's current metadata file through the Polaris REST catalog, as the
+      # read-only principal `fws_reader` (credentials written by polaris-init).
+      FWS_SINK: ${FWS_SINK:-paimon-table-location}
+      FWS_POLARIS_URL: http://polaris:8181/api/catalog
+      FWS_POLARIS_CREDENTIALS_FILE: /polaris-creds/reader.json
+    volumes: [polaris-creds:/polaris-creds:ro]
     depends_on:
       rustfs-init: {condition: service_completed_successfully}
+      rustfs-readonly-init: {condition: service_completed_successfully, required: false}
+      polaris-init: {condition: service_completed_successfully, required: false}
     ports: ["127.0.0.1:${DASHBOARD_PORT:-8000}:8000"]
     restart: unless-stopped
+
+  # ---- optional, profile `readonly`: a read-only object-store user for readers (UNVERIFIED) ----
+  rustfs-readonly-init:
+    profiles: ["readonly"]
+    image: docker.io/rustfs/rustfs:1.0.7
+    depends_on:
+      rustfs-init: {condition: service_completed_successfully}
+    restart: "no"
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-fws-local-access}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-fws-local-secret-0001}
+      FWS_READER_ACCESS_KEY: ${FWS_READER_ACCESS_KEY:-fws-reader}
+      FWS_READER_SECRET_KEY: ${FWS_READER_SECRET_KEY:-fws-reader-secret-0001}
+    volumes: ["./docker/rustfs/create-reader.sh:/create-reader.sh:ro"]
+    entrypoint: ["/bin/sh", "/create-reader.sh"]
+
+  # ---- optional, profile `polaris`: Apache Polaris REST catalog (UNVERIFIED here) ----
+  # Pinned to 1.9.1, the release used by juniorverli/paimon-iceberg-bench; the image is
+  # multi-arch (amd64 and arm64). Catalog state is in memory: restarting Polaris loses the
+  # table registrations (the data stays), so recreate the stack with `docker compose down -v`.
+  polaris:
+    profiles: ["polaris"]
+    image: docker.io/apache/polaris:1.9.1
+    depends_on:
+      rustfs-init: {condition: service_completed_successfully}
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-fws-local-access}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-fws-local-secret-0001}
+      POLARIS_BOOTSTRAP_CREDENTIALS: POLARIS,${POLARIS_CLIENT_ID:-root},${POLARIS_CLIENT_SECRET:-fws-local-polaris-secret}
+      polaris.realm-context.realms: POLARIS
+      quarkus.otel.sdk.disabled: "true"
+      JAVA_OPTS_APPEND: -Xmx768m
+    ports: ["127.0.0.1:${POLARIS_PORT:-8181}:8181"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8182/q/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  polaris-init:
+    profiles: ["polaris"]
+    image: docker.io/apache/polaris:1.9.1
+    user: root                      # writes the reader credentials into a fresh named volume
+    depends_on:
+      polaris: {condition: service_healthy}
+    restart: "no"
+    environment:
+      POLARIS_CLIENT_ID: ${POLARIS_CLIENT_ID:-root}
+      POLARIS_CLIENT_SECRET: ${POLARIS_CLIENT_SECRET:-fws-local-polaris-secret}
+      POLARIS_URL: http://polaris:8181
+    volumes:
+      - ./docker/polaris/bootstrap.sh:/bootstrap.sh:ro
+      - polaris-creds:/creds
+    entrypoint: ["/bin/sh", "/bootstrap.sh"]
 
 volumes:
   weather-cache:
@@ -224,3 +315,4 @@ volumes:
   kafka-data:
   rustfs-data:
   flink-state:
+  polaris-creds:

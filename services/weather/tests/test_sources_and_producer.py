@@ -42,7 +42,7 @@ def live_source(tmp_path, handler, **kwargs):
 
 
 def flink_weather_columns() -> list[str]:
-    sql = (ROOT / "sql/processing/00_sources_sinks.sql").read_text()
+    sql = (ROOT / "sql/processing/00_sources.sql").read_text()
     body = re.search(r"CREATE TEMPORARY TABLE weather \((.*?)\) WITH", sql, re.S).group(1)
     return [
         line.split()[0] for line in body.splitlines()

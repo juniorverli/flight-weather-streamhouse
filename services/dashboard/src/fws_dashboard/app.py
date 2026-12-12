@@ -11,10 +11,9 @@ from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import lake as lake_module
-from .lake import Lake, S3Config, TableNotReady
+from .lake import Lake, LakeConfig, S3Config, TableNotReady
 
 STATIC = Path(__file__).parent / "static"
-DEFAULT_WAREHOUSE = "s3://warehouse/paimon/streamhouse.db"
 
 
 def _jsonable(value):
@@ -27,9 +26,7 @@ def create_app(lake: Lake | None = None) -> FastAPI:
 
     def get_lake() -> Lake:
         if state["lake"] is None:
-            state["lake"] = Lake.open(
-                os.environ.get("WAREHOUSE", DEFAULT_WAREHOUSE), S3Config.from_env()
-            )
+            state["lake"] = Lake.open(LakeConfig.from_env(), S3Config.from_env())
         return state["lake"]
 
     def serve(template: str, **params: int):
@@ -61,6 +58,10 @@ def create_app(lake: Lake | None = None) -> FastAPI:
     @app.get("/api/weather")
     def weather():
         return serve(lake_module.WEATHER)
+
+    @app.get("/api/forecast")
+    def forecast():
+        return serve(lake_module.FORECAST)
 
     @app.get("/")
     def index():
