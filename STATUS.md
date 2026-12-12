@@ -1,68 +1,123 @@
-# Status: parked, task list not started (code unchanged since the verified slice)
+# Status: all seven tasks written, nothing new run end to end
 
-**Parked on request of the owner (laptop short on memory).** The repository was renamed on GitHub to
-`juniorverli/flight-weather-streamhouse`; the local `origin` now points there. **No code, SQL,
-compose or README changes have been made in this session.** Nothing below the "Resume plan" was
-re-run; the "What works" sections describe the earlier verified run only.
+Branch `zander`, draft PR #1 on `juniorverli/flight-weather-streamhouse` ("WIP: flight-weather-streamhouse
+(sink switchable, awaiting table-format benchmark)"). Not merged, not marked ready.
 
-## Resume plan (nothing here is done yet)
+**Working mode of this session:** another job was using the laptop for a memory-heavy benchmark, so
+no container, compose stack, Flink, Kafka, Postgres, RustFS or Polaris was started. The code was
+written and tested with pure Python, static checks and the GitHub Actions Flink SQL logic harness.
+The end-to-end run is the next, separate step.
 
-Working mode when resuming under low memory: no containers; ruff, `uv sync`, pure-Python tests and
-`SKIP_FLINK_TESTS=1` only. Keep the verified Paimon + `table-location` path as the default and put
-every new, unrun piece behind configuration.
+## What changed (by task)
 
-1. **Rename** `streamhouse-open` to `flight-weather-streamhouse`: README title, root `pyproject.toml`
-   name, compose header and a top-level `name:`, HTTP User-Agent in `sources.py` (and its test),
-   dashboard title. Planned: Python distributions/modules `streamhouse-*`/`streamhouse_*` to
-   `fws-*`/`fws_*`, images `fws-*:local`, CLI names `fws-sim|fws-weather|fws-dashboard`, new settings
-   prefixed `FWS_`. Keep the Paimon database name `streamhouse` and the fictional airline. Re-run
-   `uv lock`, update the Dockerfile `COPY`/`mkdir` paths, `uv run ruff check . && uv run pytest`.
-2. **Switchable sink** (one setting, e.g. `FWS_SINK`): `paimon-table-location` (default, verified),
-   `paimon-polaris` (`metadata.iceberg.storage = rest-catalog`, unverified), `iceberg-polaris` (native
-   Iceberg through Polaris REST, unverified). Plan: split `00_sources_sinks.sql` into a sources file
-   and one sink file per mode that defines catalog `lake` and the four tables; point `20_insert.sql`
-   at `lake.streamhouse.*`; leave `10_views.sql` untouched. `run-sql.sh` picks the sink file from
-   `FWS_SINK`. Extend `tests/test_sql_static.py` to check every sink file has the same four tables
-   and columns. Add Polaris (pinned release, arm64 image; confirm the tag on Docker Hub) to compose
-   under a profile, plus a bootstrap one-shot that creates the catalog and a principal. The Iceberg
-   Flink runtime jar for Flink 2.2 and `iceberg-aws-bundle` must be checked against Maven Central
-   before pinning; the Polaris benchmark smoke run used Paimon 2.1.1 / Flink 2.2.2 / RustFS 1.0.7
-   (16 commits, 0 failures). Reference setup: `juniorverli/paimon-iceberg-bench`.
-3. **TAF** next to METAR in the poller (`aviationweather.gov/api/data/taf`): parser with recorded
-   samples, topic `weather.forecasts`, a forecast-risk classification reusing `risk.py`, a
-   `forecast_risk` per flight at departure/arrival time, and new cases in
-   `tests/flink_sql/test_logic.py`. Record the TAF sample with one polite request.
-4. **Read-only storage user** for the dashboard and DuckDB readers (RustFS IAM user with a read
-   policy on `warehouse/*`, config and docs only; unverified until run).
-5. **Integration smoke test** (`@pytest.mark.integration`, skipped unless `FWS_INTEGRATION=1`): compose
-   up, simulate a delay, assert it appears in the Iceberg-read `connection_risk` within a timeout.
-   Write it, do not run it under low memory.
-6. **Full README**: summary, why (Confluent River Air workshop credit), Mermaid architecture,
-   components table with pinned versions, quickstart, dashboard, design decisions and trade-offs
-   (Flink CDC vs Debezium + Kafka Connect, Paimon vs Iceberg and the switchable sink, RustFS
-   instead of MinIO, catalog), limits, tests, MIT. Say plainly what is verified and what is not.
-7. Keep: uv, Dockerfiles, pytest, CI green, no secrets (local-only defaults marked).
+1. **Rename** to flight-weather-streamhouse: root project, compose `name:`, `fws-*` Python
+   distributions and `fws_*` modules, CLIs `fws-sim|fws-weather|fws-dashboard`, images
+   `fws-*:local` (`fws-flink:<sink>`), `/opt/fws` in the Flink image, pipeline names
+   `fws-ingest-cdc`/`fws-processing`, User-Agent, dashboard title, demo S3 keys `fws-local-*`.
+   Kept: Paimon database `streamhouse`, the airline "Streamhouse Air", replication slot names.
+2. **Switchable sink** via `FWS_SINK` (`paimon-table-location` default, `paimon-polaris`,
+   `iceberg-polaris`). `00_sources_sinks.sql` became `00_sources.sql` plus `sinks/<mode>.sql`; the
+   catalog is now called `lake` in every mode; `10_views.sql` business logic unchanged apart from
+   the forecast (task 3). Polaris 1.9.1 (arm64 image confirmed on Docker Hub) and `polaris-init`
+   under compose profile `polaris`; the Flink image gets `paimon-iceberg` 2.1.1,
+   `iceberg-flink-runtime-2.2` 1.12.0 and `iceberg-aws-bundle` 1.12.0 only for the Polaris sinks
+   (all three exist on Maven Central). `scripts/up.sh` sets sink and profiles. The dashboard reads by
+   path or through Polaris (token, `GET .../tables/<t>`, `iceberg_scan(metadata-location)`).
+3. **TAF**: `taf.py`, topic `weather.forecasts` (one record per airport, array of classified
+   periods), poller loop with a separate forecast interval (default 30 min live, 30 s replay),
+   recorded sample `data/sample/taf_recorded.json` (one request on 2026-12-12), synthetic
+   `taf_scenario.json`. Flink: `forecast` source, `forecast_periods` view (UNNEST), per-flight
+   `origin_fc_*`/`dest_fc_*`/`forecast_score` over a window of one hour either side of departure
+   or arrival, `forecast_score` and reasons `FORECAST_SEVERE_WEATHER`/`FORECAST_MODERATE_WEATHER` in
+   `connection_risk`, rule "SEVERE forecast and under 90 minutes is at least MEDIUM". New sink table
+   `forecast_latest`. Dashboard: forecast columns, SEVERE forecast puts a flight on the at-risk
+   list, `/api/forecast`. 34 Flink SQL logic tests (was 27).
+4. **Read-only users** (config and docs only): `docker/rustfs/create-reader.sh` (compose profile
+   `readonly`; RustFS admin API: policy `fws-warehouse-read`, user `fws-reader`), the Polaris
+   principal `fws_reader` with read grants in `docker/polaris/bootstrap.sh`, `scripts/up.sh --readonly`.
+5. **Integration smoke test**: `tests/integration/test_smoke.py`, marker `integration`, skipped
+   unless `FWS_INTEGRATION=1`. Never run.
+6. **README** rewritten in full.
+7. uv, Dockerfiles, pytest, no secrets (all credentials are marked local-only defaults).
 
-### Resume checklist when memory allows
+## What was run in this session
 
-- [ ] `uv sync --all-packages --frozen && uv run ruff check . && SKIP_FLINK_TESTS=1 uv run pytest -q`
-- [ ] Complete items 1 to 7 above, commit each separately.
-- [ ] Default sink: `docker compose up --build`, a delay shows in `connection_risk` within about 10 s.
-- [ ] `FWS_SINK=paimon-polaris` and `iceberg-polaris` with the Polaris profile: jobs reach RUNNING,
-      DuckDB or Trino reads the tables through Polaris. Mark results here.
-- [ ] CI result on the PR, including the Flink SQL logic tests.
-- [x] Retitle PR #1 (done).
+- `uv sync`, `ruff check`, `SKIP_FLINK_TESTS=1 uv run pytest`: 198 passed, 36 skipped (the skipped
+  are 34 Flink SQL logic tests and 2 integration tests).
+- `docker-compose config --services` (render only, no containers) for the default, `polaris` and
+  `polaris,readonly` profiles: the file parses and resolves.
+- `sh -n` / `bash -n` on the new shell scripts.
+- Small HTTP reads: one TAF request to aviationweather.gov (the recorded sample), Docker Hub tag
+  metadata (Polaris 1.9.1 arm64), three Maven Central HEAD requests, the Polaris 1.9.1 management
+  API spec from GitHub.
+- GitHub Actions: see the PR checks. The first run of the new SQL planned and accepted every
+  statement but failed on "Insufficient number of network buffers" in the small test cluster; the
+  test cluster now gets 128 MB of network memory. **After that fix CI is green** (run 48959268957 on
+  f5393e4), including the 34 Flink SQL logic tests with the forecast cases and the real
+  `forecast_periods` UNNEST view, in batch mode only.
+
+## What was NOT run (and must not be assumed to work)
+
+- **The default stack itself** since the rename, the SQL split and the forecast changes. The
+  verified run below was before them. In particular: the new Flink streaming plan (UNNEST of a
+  JSON array of rows from `upsert-kafka`, two more joins and two aggregations, five instead of
+  four sinks), the `lake` catalog name, the renamed image names and CLI entry points inside the
+  Docker images, the new default S3 keys.
+- `paimon-polaris` and `iceberg-polaris`: the Flink image with the Iceberg jars, `CREATE CATALOG`
+  against Polaris, the Paimon `rest-catalog` options, Iceberg v2 upsert (`write.upsert.enabled`),
+  `polaris-init`, the dashboard's Polaris lookup. They follow juniorverli/paimon-iceberg-bench,
+  whose smoke run had Polaris accept Paimon's Iceberg commits (16 commits, 0 failures) with
+  Paimon 2.1.1 / Flink 2.2.2 / RustFS 1.0.7; none of it was run here.
+- Compose behaviour of `depends_on ... required: false` on services in an inactive profile (the
+  file renders, runtime not tried), and Podman.
+- The read-only RustFS user (RustFS admin API calls) and the read-only Polaris principal.
+- Live TAF polling from the container (only mocks and the recorded response).
+- The integration smoke test.
+- DuckDB reading through Polaris metadata for the native Iceberg tables.
+
+## Things most likely to need a fix on the first real run
+
+- Polaris management API: grants are sent in the spec's `{"grant": {...}}` shape; the benchmark
+  sent the bare object and only ever used `root`, so the reader grants are the least certain part.
+- `bootstrap.sh` assumes `sh` and `curl` exist in the Polaris image (the benchmark's health check
+  uses curl there) and runs as root to write the credentials volume.
+- RustFS admin API bodies are plain JSON per its documentation; if they must be encrypted like
+  MinIO's `madmin` format, the read-only user script needs `rc` or `mc` instead.
+- Flink: `LISTAGG`-free design on purpose; the worst forecast period is chosen with
+  `MAX(CONCAT(rank, ':', hazards))`. If the streaming plan needs more memory than the 2304m
+  TaskManager, raise `taskmanager.memory.process.size` or the network memory.
+- Paimon `rest-catalog` metadata: Polaris catalog base location must be `<paimon warehouse>/iceberg`
+  (`s3://warehouse/paimon/iceberg`), as in the benchmark; changing the Paimon warehouse path
+  means changing `bootstrap.sh` too.
+- Polaris keeps its state in memory: after a Polaris restart the table registrations are gone.
+
+## Verification checklist for the end-to-end run
+
+Default sink first; stop at the first failure and fix it before the Polaris sinks.
+
+- [ ] `uv sync --all-packages --frozen && uv run ruff check . && uv run pytest -q` (with docker: runs the Flink SQL tests too)
+- [ ] `WEATHER_MODE=replay scripts/up.sh` (or `docker compose up --build`): all images build, both Flink jobs RUNNING, zero failed tasks
+- [ ] Dashboard at :8000 shows tiles, flights, passengers, weather and (replay) the forecast table with Frankfurt SEVERE
+- [ ] `docker compose exec simulator fws-sim delay <flight> --minutes 90`: visible in `connection_risk`/`flight_state` in about 10 s
+- [ ] Replay storm and forecast: a flight from or to Frankfurt gets `forecast_score = 2` and a connection through it shows `FORECAST_SEVERE_WEATHER`
+- [ ] Live mode: METAR and TAF polling work inside the container (check the `weather` logs: "published N observations / N forecasts")
+- [ ] `FWS_INTEGRATION=1 uv run pytest tests/integration -v -s`
+- [ ] `scripts/up.sh --readonly`: `fws-reader` can list and read `warehouse` but cannot write or delete (try `curl --aws-sigv4`), dashboard still works
+- [ ] `docker compose down -v`, then `scripts/up.sh paimon-polaris`: image builds with the Iceberg jars, `polaris-init` exits 0, both jobs RUNNING, tables registered in Polaris (`GET /api/catalog/v1/fws_paimon/namespaces/streamhouse/tables`), dashboard reads through Polaris as `fws_reader`
+- [ ] `docker compose down -v`, then `scripts/up.sh iceberg-polaris`: same checks; the delay appears in the Iceberg-read table
+- [ ] Record results here, including freshness (seconds from change to dashboard) per sink, and feed them to the table-format decision
+- [x] CI green on the PR at f5393e4 (batch-mode Flink SQL logic tests only; streaming plan not yet run)
 
 ---
 
-# Earlier status: paused before the table-format decision
+# Earlier verified run (2026-12-11, before the changes below)
 
 Branch `zander`. The owner paused this to benchmark Paimon-with-Iceberg-metadata against native
 Iceberg first. Everything below was run on an aarch64 Linux laptop (14.8 GB RAM) with rootless
 Podman 5.8.6 and the standalone `docker-compose` v5.8.1 binary talking to Podman's socket
 (`COMPOSE_BAKE=false`). Not run with Docker itself.
 
-## What works end to end
+## What worked end to end then
 
 ```
 Postgres 17 --Flink CDC--> Kafka (compacted topics) --Flink SQL--> Paimon on RustFS --Iceberg metadata--> DuckDB --> dashboard
@@ -82,7 +137,7 @@ Postgres 17 --Flink CDC--> Kafka (compacted topics) --Flink SQL--> Paimon on Rus
   poller (mock HTTP, cache, ETag, replay), dashboard SQL on real DuckDB over Parquet, static checks
   of the Flink SQL, and 27 Flink SQL logic cases.
 
-## Tables (Paimon, database `streamhouse`)
+## Tables at that time (Paimon, database `streamhouse`; see README for the current five)
 
 `flight_state` (flight + weather at both ends), `connection_risk` (per passenger connection:
 HIGH / MEDIUM / LOW / CLOSED with reasons), `flight_impact` (booked pax, HIGH/MEDIUM connection
@@ -103,7 +158,7 @@ counts per flight), `weather_latest`. Business rules: `sql/processing/10_views.s
 | DuckDB | 1.5.6 (lock file); also 1.4.4 and 1.5.2 read the tables. **2.0.1 does not.** |
 | Python / uv | 3.12 / 0.13.14 |
 
-## Not done
+## Not done at that time (the list above is current)
 
 - Full README (design decisions, components table, limits), as the task specified.
 - CI has been written (`.github/workflows/ci.yml`) but its result is not part of this status; see the PR.

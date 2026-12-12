@@ -95,7 +95,7 @@ One page at `http://127.0.0.1:8000`, refreshed every 5 seconds from DuckDB queri
 
 ### The risk rules
 
-All business logic is in [`sql/processing/10_views.sql`](sql/processing/10_views.sql) and covered by 33 test cases ([`tests/flink_sql/test_logic.py`](tests/flink_sql/test_logic.py)), executed against that same file in a stock Flink container.
+All business logic is in [`sql/processing/10_views.sql`](sql/processing/10_views.sql) and covered by 34 Flink SQL tests, 29 of them connection cases ([`tests/flink_sql/test_logic.py`](tests/flink_sql/test_logic.py)), executed against that same file in a stock Flink container.
 
 - A **connection** is two consecutive segments of one booking. `expected_connection_min` is the gap between the inbound's estimated arrival and the outbound's estimated departure.
 - **CLOSED:** the outbound has already left. **HIGH:** a leg is cancelled, or the expected connection is under 45 minutes, or SEVERE observed weather around either flight and under 90 minutes. **MEDIUM:** under 75 minutes, or SEVERE observed weather, or MODERATE observed weather and under 90 minutes, or **SEVERE forecast and under 90 minutes** (a forecast is less certain, so it counts one level lower than an observation). **LOW:** the rest.
